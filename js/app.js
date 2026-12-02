@@ -713,7 +713,7 @@ function viewSettings() {
     <div class="card">
       <h3>Оформление</h3>
       <div class="themes">
-        ${[['base', 'Базовое'], ['studio', 'Студия'], ['night', 'Ночь'], ['pop', 'Поп'], ['neon', 'Неон'], ['comic', 'Комикс'], ['soft', 'Мягкая'], ['milk', 'Молоко']].map(([k, t]) => `
+        ${[['base', 'Базовое'], ['studio', 'Студия'], ['night', 'Ночь'], ['pop', 'Поп'], ['neon', 'Неон'], ['comic', 'Комикс'], ['soft', 'Мягкая']].map(([k, t]) => `
           <button type="button" class="theme-opt ${(document.documentElement.dataset.theme || 'base') === k ? 'on' : ''}" data-theme="${k}">
             <div class="sw ${k}"><i></i><i></i><i></i></div>${t}</button>`).join('')}
       </div>
