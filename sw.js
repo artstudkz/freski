@@ -1,11 +1,11 @@
 // Service worker: приложение открывается без интернета и само обновляется.
 // При изменении файлов приложения увеличьте VERSION — телефоны подхватят обновление.
-const VERSION = 'v1.1.1';
+const VERSION = 'v1.2.0';
 const SHELL = `shell-${VERSION}`;
 const OCR = 'ocr-v7'; // Tesseract и языковые данные — большие, меняются редко
 
 const SHELL_FILES = [
-  './', 'index.html', 'styles.css', 'themes.css', 'manifest.webmanifest',
+  './', 'index.html', 'styles.css', 'themes.css', 'themes2.css', 'manifest.webmanifest',
   'js/app.js', 'js/db.js', 'js/ocr.js', 'js/parse.js', 'js/config.js',
   'vendor/supabase.js', 'vendor/tesseract/tesseract.min.js', 'vendor/tesseract/worker.min.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
