@@ -253,8 +253,10 @@ function viewOrders() {
     ${M.isMoneyTheme() ? '<div id="dash"></div>' : ''}
     <div class="actions">
       <button class="btn primary huge" id="btnCam">📷 Сфотографировать макет</button>
-      <button class="btn huge2" id="btnGal">🖼 Выбрать из галереи</button>
-      <button class="btn" id="btnSheet">🖨 Печать — скрин таблицы</button>
+      <div class="act-row">
+        <button class="btn huge2" id="btnGal">🖼 Из галереи</button>
+        <button class="btn huge2" id="btnSheet">🖨 Скрин печати</button>
+      </div>
     </div>
     ${M.isMoneyTheme() ? '<div id="dashTiles"></div>' : ''}
     <div class="chips" id="filters">

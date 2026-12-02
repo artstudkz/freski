@@ -24,3 +24,5 @@
 .print-card:active { transform: scale(.99); }
 .prints-stat { display: block; text-decoration: none; color: inherit; }
 .dash-split { display: block; margin: -2px 0 6px; font-size: 14px; color: var(--muted); text-decoration: none; }
+.act-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.act-row .btn { width: 100%; padding-left: 8px; padding-right: 8px; white-space: nowrap; font-size: 16px; }
