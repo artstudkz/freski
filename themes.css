@@ -1,0 +1,119 @@
+/* Дополнительные темы оформления. Базовая тема — styles.css без изменений.
+   Тема включается атрибутом <html data-theme="studio|night">. */
+
+/* ===================================================== СТУДИЯ — светлая, «галерейная» */
+html[data-theme="studio"] {
+  --bg: #f6f1ea; --card: #fffdf9; --ink: #221a14; --muted: #8a7e72; --line: #ebe2d6;
+  --brand: #a4472f; --brand-2: #c8693f; --gold: #c99a4b;
+  --hand: #a86a12; --hand-bg: #fbefd9;
+  --shared: #2f6f86; --shared-bg: #e3f0f4;
+  --ok: #2f7a55; --r: 22px;
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, ui-serif, serif;
+}
+html[data-theme="studio"] body {
+  background: radial-gradient(120% 60% at 100% 0%, #fbe9dc 0%, transparent 60%), radial-gradient(90% 50% at 0% 30%, #f3ece0 0%, transparent 70%), var(--bg);
+  background-attachment: fixed;
+}
+html[data-theme="studio"] header#top {
+  background: rgba(246, 241, 234, .82); color: var(--ink);
+  -webkit-backdrop-filter: saturate(160%) blur(16px); backdrop-filter: saturate(160%) blur(16px);
+  border-bottom: 1px solid rgba(0,0,0,.05); padding-top: calc(14px + var(--safe-t)); padding-bottom: 12px;
+}
+html[data-theme="studio"] header h1 { font-family: var(--serif); font-size: 26px; font-weight: 700; letter-spacing: -.01em; }
+html[data-theme="studio"] header .back { color: var(--brand); }
+html[data-theme="studio"] .card {
+  border: 1px solid var(--line); box-shadow: 0 1px 2px rgba(60,40,20,.04), 0 8px 24px -12px rgba(60,40,20,.18);
+  padding: 18px;
+}
+html[data-theme="studio"] .ono { font-family: var(--serif); font-size: 24px; letter-spacing: -.01em; }
+html[data-theme="studio"] .area, html[data-theme="studio"] .area-box b, html[data-theme="studio"] .trow b { font-family: var(--serif); }
+html[data-theme="studio"] .area { font-size: 22px; }
+html[data-theme="studio"] .order-card { position: relative; overflow: hidden; }
+html[data-theme="studio"] .order-card::before {
+  content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; background: linear-gradient(var(--brand-2), var(--gold));
+}
+html[data-theme="studio"] .card.shared { border-left: 1px solid var(--line); }
+html[data-theme="studio"] .order-card.shared::before { background: linear-gradient(#4b9bb8, var(--shared)); }
+html[data-theme="studio"] .btn { border-radius: 16px; }
+html[data-theme="studio"] .btn.primary { background: linear-gradient(135deg, var(--brand-2), var(--brand)); border: 0; box-shadow: 0 6px 18px -8px rgba(164,71,47,.7); }
+html[data-theme="studio"] .btn.huge {
+  min-height: 110px; font-size: 22px; border-radius: 26px; flex-direction: column; gap: 4px;
+  background: linear-gradient(135deg, #d3784a 0%, #a4472f 55%, #7d3324 100%);
+  box-shadow: 0 14px 30px -14px rgba(164,71,47,.9), inset 0 1px 0 rgba(255,255,255,.25);
+}
+html[data-theme="studio"] .btn.huge2 { background: var(--card); border-color: var(--line); border-radius: 20px; }
+html[data-theme="studio"] .chip { background: transparent; border-color: var(--line); }
+html[data-theme="studio"] .chip.on { background: var(--ink); border-color: var(--ink); }
+html[data-theme="studio"] .badge { background: #f2ebe1; }
+html[data-theme="studio"] input { border-radius: 14px; background: #fff; border-color: var(--line); }
+html[data-theme="studio"] input:focus { border-color: var(--brand-2); box-shadow: 0 0 0 4px rgba(200,105,63,.15); }
+html[data-theme="studio"] .area-box { background: linear-gradient(135deg, #fbeee4, #f7e7d4); }
+html[data-theme="studio"] .area-box b { font-size: 30px; }
+html[data-theme="studio"] .panels { background: #fbf7f1; }
+html[data-theme="studio"] .wnum { background: linear-gradient(135deg, var(--brand-2), var(--brand)); }
+html[data-theme="studio"] .totals .trow.total b { font-size: 24px; }
+html[data-theme="studio"] h3.section, html[data-theme="studio"] .card h3 { font-family: var(--serif); font-size: 21px; }
+html[data-theme="studio"] .stat.me, html[data-theme="studio"] .stat.friend, html[data-theme="studio"] .stat.shared { border-left-width: 1px; }
+html[data-theme="studio"] .stat h3::before { content: ''; display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; vertical-align: middle; background: var(--brand); }
+html[data-theme="studio"] .stat.friend h3::before { background: #6a5acd; }
+html[data-theme="studio"] .stat.shared h3::before { background: var(--shared); }
+html[data-theme="studio"] .stat.all h3::before { background: var(--gold); }
+html[data-theme="studio"] .layout-card.hand { border-left: 1px solid var(--line); box-shadow: inset 5px 0 0 var(--hand), 0 8px 24px -12px rgba(60,40,20,.18); }
+html[data-theme="studio"] .thumb { border-radius: 14px; }
+/* плавающая нижняя панель */
+html[data-theme="studio"] nav#nav {
+  left: 14px; right: 14px; bottom: calc(10px + var(--safe-b)); padding: 4px; border-radius: 26px;
+  background: rgba(255, 253, 249, .85); border: 1px solid var(--line);
+  -webkit-backdrop-filter: saturate(160%) blur(18px); backdrop-filter: saturate(160%) blur(18px);
+  box-shadow: 0 12px 30px -12px rgba(60,40,20,.35); max-width: 520px; margin: 0 auto;
+}
+html[data-theme="studio"] nav#nav a { border-radius: 22px; padding: 6px 0 8px; }
+html[data-theme="studio"] nav#nav a.active { background: var(--ink); color: #fff; }
+html[data-theme="studio"] body { padding-bottom: calc(100px + var(--safe-b)); }
+html[data-theme="studio"] #toasts { bottom: calc(104px + var(--safe-b)); }
+
+/* ===================================================== НОЧЬ — тёмная с золотом */
+html[data-theme="night"] {
+  --bg: #111214; --card: #1b1c20; --ink: #f1ede6; --muted: #9a958c; --line: #2c2d33;
+  --brand: #d9ad62; --brand-2: #e8c27f;
+  --hand: #f0a64a; --hand-bg: #33261a;
+  --shared: #5fb4d6; --shared-bg: #182a33;
+  --ok: #6ccf95; --err: #ff7a70; --miss: #3a1f1f; --r: 20px;
+  color-scheme: dark;
+}
+html[data-theme="night"] body { background: radial-gradient(100% 50% at 50% 0%, #1f1c17 0%, var(--bg) 70%); background-attachment: fixed; }
+html[data-theme="night"] header#top { background: rgba(17,18,20,.85); color: var(--ink); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); border-bottom: 1px solid var(--line); }
+html[data-theme="night"] header .back { color: var(--brand); }
+html[data-theme="night"] header h1 { letter-spacing: .01em; }
+html[data-theme="night"] .card { border: 1px solid var(--line); box-shadow: 0 10px 30px -18px rgba(0,0,0,.8); }
+html[data-theme="night"] .btn { background: #24252a; border-color: var(--line); color: var(--ink); }
+html[data-theme="night"] .btn.primary, html[data-theme="night"] .btn.huge { background: linear-gradient(135deg, #f0cd8b, #c99545); color: #1a1408; border: 0; }
+html[data-theme="night"] .btn.huge { box-shadow: 0 12px 30px -14px rgba(217,173,98,.7); }
+html[data-theme="night"] .btn.ghost { background: transparent; }
+html[data-theme="night"] .btn.danger { color: var(--err); border-color: #4a2a2a; }
+html[data-theme="night"] .chip { background: transparent; border-color: var(--line); color: var(--ink); }
+html[data-theme="night"] .chip.on { background: var(--brand); border-color: var(--brand); color: #1a1408; }
+html[data-theme="night"] input { background: #141518; border-color: var(--line); color: var(--ink); }
+html[data-theme="night"] .badge { background: #2a2b31; color: var(--ink); }
+html[data-theme="night"] .badge.light { background: #222328; color: var(--muted); }
+html[data-theme="night"] .badge.money { background: #173022; color: var(--ok); }
+html[data-theme="night"] .area-box { background: #23201a; }
+html[data-theme="night"] .panels { background: #17181b; }
+html[data-theme="night"] .wnum { background: var(--brand); color: #1a1408; }
+html[data-theme="night"] .switch .slider { background: #3a3b42; }
+html[data-theme="night"] .layout-card.hand { background: linear-gradient(90deg, var(--hand-bg), var(--card) 45%); }
+html[data-theme="night"] .stat.all { background: #1f1d19; }
+html[data-theme="night"] .note.warn { color: #f3c98a; }
+html[data-theme="night"] nav#nav { background: rgba(22,23,26,.92); border-top-color: var(--line); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+html[data-theme="night"] .thumb, html[data-theme="night"] .preview { background: #222; }
+html[data-theme="night"] .progress { background: #2a2b31; }
+
+/* ===================================================== выбор темы в настройках */
+.themes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.theme-opt { border: 2px solid var(--line); border-radius: 16px; padding: 8px; background: var(--card); color: var(--ink); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.theme-opt.on { border-color: var(--brand); }
+.theme-opt .sw { height: 64px; border-radius: 10px; margin-bottom: 6px; display: grid; gap: 4px; padding: 7px; }
+.theme-opt .sw i { display: block; border-radius: 5px; }
+.sw.base { background: #f4f1ec; } .sw.base i:first-child { background: #7a2b2b; height: 14px; } .sw.base i { background: #fff; height: 12px; }
+.sw.studio { background: linear-gradient(135deg, #fbe9dc, #f6f1ea); } .sw.studio i:first-child { background: linear-gradient(135deg, #d3784a, #a4472f); height: 20px; border-radius: 8px; } .sw.studio i { background: #fffdf9; height: 10px; }
+.sw.night { background: #111214; } .sw.night i:first-child { background: linear-gradient(135deg, #f0cd8b, #c99545); height: 14px; } .sw.night i { background: #1b1c20; height: 12px; }

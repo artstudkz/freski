@@ -146,6 +146,18 @@ async function afterLogin() {
   if (localStorage.getItem('fm2_cache_user') !== state.user.id) { clearCache(); localStorage.setItem('fm2_cache_user', state.user.id); }
   await refreshMeta();
   route();
+  cleanupOldPhotos();
+}
+
+// Автоочистка: полные фото старше 2 месяцев удаляются (миниатюры, размеры и м² остаются). Раз в день.
+async function cleanupOldPhotos() {
+  if (db.demo || !navigator.onLine || localStorage.getItem('fm2_cleanup') === today()) return;
+  try {
+    const cutoff = new Date(); cutoff.setMonth(cutoff.getMonth() - 2);
+    const n = await db.cleanupPhotos(cutoff.toISOString());
+    localStorage.setItem('fm2_cleanup', today());
+    if (n) console.info(`Автоочистка: удалено фото — ${n}`);
+  } catch (e) { console.warn('Автоочистка не удалась', e); }
 }
 
 async function refreshMeta() {
@@ -267,10 +279,7 @@ function layoutFormHTML(v, { showOrder = false, sharedValue = false, orderHint =
       ${!v.orderNo ? '<span class="hint">Не распознано — введите вручную</span>' : ''}
       <span class="hint ok" id="orderHint">${orderHint}</span>
     </label>` : ''}
-    <div class="grid2">
-      <label>Помещение<input name="room" value="${esc(v.room || '')}" placeholder="Зал, коридор…"></label>
-      <label class="${miss(!v.texture)}">Фактура<input name="texture" value="${esc(v.texture || '')}" placeholder="Жаккард, Лофт…"></label>
-    </div>
+    <label class="${miss(!v.texture)}">Фактура<input name="texture" value="${esc(v.texture || '')}" placeholder="Жаккард, Лофт…"></label>
     <div class="panels">
       <div class="panels-title">Полотна — ширина, мм</div>
       <div id="widths">
@@ -352,7 +361,6 @@ function readLayoutForm(form) {
   return {
     errors,
     orderNo: form.orderNo ? form.orderNo.value.trim().replace(/\s/g, '') : null,
-    room: form.room.value.trim() || null,
     texture: form.texture.value.trim() || null,
     widths, height,
     handmade: form.handmade.checked,
@@ -382,7 +390,7 @@ async function viewReview() {
   }
   const r = item.result;
   const v = {
-    orderNo: state.presetOrderNo || r.orderNo, room: r.room, texture: r.texture,
+    orderNo: state.presetOrderNo || r.orderNo, texture: r.texture,
     widths: r.widths, height: r.height, handmade: r.handmade,
   };
   const existing = findExistingOrder(v.orderNo);
@@ -466,7 +474,7 @@ async function saveLayout(d, item, r) {
     await db.updateOrder(order.id, { is_shared: d.shared });
   }
   await withTimeout(db.addLayout(order.id, {
-    room: d.room, texture: d.texture, widths: d.widths, height: d.height, is_handmade: d.handmade,
+    texture: d.texture, widths: d.widths, height: d.height, is_handmade: d.handmade,
     area: calcArea(d.widths, d.height), thumb: item.thumb || null,
   }, item.photo || null), 60000);
   // обновить кэш списка
@@ -516,7 +524,7 @@ function drawOrder(o) {
     </div>
 
     <h3 class="section">Макеты (${o.layouts.length})</h3>
-    ${o.layouts.map((l) => layoutCard(o, l)).join('') || '<div class="empty small">Макетов нет</div>'}
+    ${o.layouts.map((l, i) => layoutCard(o, l, i)).join('') || '<div class="empty small">Макетов нет</div>'}
 
     <div class="actions">
       <button class="btn primary big" id="addCam">📷 Добавить макет</button>
@@ -554,7 +562,7 @@ function drawOrder(o) {
     const l = o.layouts.find((x) => x.id === c.dataset.id);
     $('.edit', c).onclick = () => { location.hash = `#/order/${o.id}/layout/${l.id}`; };
     $('.del', c).onclick = async () => {
-      if (!confirm(`Удалить макет${l.room ? ' «' + l.room + '»' : ''} (${fmtM2(l.area)} м²)?`)) return;
+      if (!confirm(`Удалить макет (${fmtM2(l.area)} м²)?`)) return;
       try { await withTimeout(db.deleteLayout(l.id, l.photo_path)); o.layouts = o.layouts.filter((x) => x.id !== l.id); cacheSet('order_' + o.id, o); drawOrder(o); toast('Макет удалён', 'ok'); }
       catch (e) { toast('Не удалось удалить: ' + e.message, 'error'); }
     };
@@ -566,14 +574,14 @@ function drawOrder(o) {
   });
 }
 
-function layoutCard(o, l) {
+function layoutCard(o, l, i) {
   const ws = l.widths || [];
   const sizes = (ws.length > 1 ? ws.join(' + ') : ws[0] || '?') + ' × ' + (l.height || '?') + ' мм';
   const price = l.is_handmade ? o.price_handmade : o.price_fresco;
   return `<div class="card layout-card ${l.is_handmade ? 'hand' : ''}" data-id="${l.id}">
     ${l.thumb ? `<img src="${l.thumb}" alt="" class="thumb">` : '<div class="thumb none">▦</div>'}
     <div class="linfo">
-      <div class="row"><b>${esc(l.room || 'Макет')}</b><b class="area">${fmtM2(l.area)} м²</b></div>
+      <div class="row"><b>Макет ${i + 1}</b><b class="area">${fmtM2(l.area)} м²</b></div>
       <div class="muted">${ws.length > 1 ? ws.length + ' полотна: ' : ''}${esc(sizes)}</div>
       <div class="badges">
         ${l.is_handmade ? '<span class="badge hand">✋ Ручная работа</span>' : '<span class="badge">🎨 Фреска</span>'}
@@ -595,7 +603,7 @@ function viewEditLayout(orderId, layoutId) {
     view.innerHTML = `<form class="card" id="lf">
       ${l.thumb ? `<img class="preview tap" src="${l.thumb}" id="prevImg">` : ''}
       <p class="muted">Заказ № ${esc(o.order_no)}</p>
-      ${layoutFormHTML({ room: l.room, texture: l.texture, widths: l.widths, height: l.height, handmade: l.is_handmade })}
+      ${layoutFormHTML({ texture: l.texture, widths: l.widths, height: l.height, handmade: l.is_handmade })}
       <div class="btns"><button class="btn primary big" type="submit">💾 Сохранить</button>
       <button class="btn ghost" type="button" id="cancel">Отмена</button></div></form>`;
     const form = $('#lf');
@@ -607,7 +615,7 @@ function viewEditLayout(orderId, layoutId) {
       const d = readLayoutForm(form);
       if (d.errors.length) { toast('Заполните: ' + d.errors.join(', '), 'error'); return; }
       try {
-        await withTimeout(db.updateLayout(l.id, { room: d.room, texture: d.texture, widths: d.widths, height: d.height, is_handmade: d.handmade, area: calcArea(d.widths, d.height) }));
+        await withTimeout(db.updateLayout(l.id, { texture: d.texture, widths: d.widths, height: d.height, is_handmade: d.handmade, area: calcArea(d.widths, d.height) }));
         toast('Сохранено', 'ok');
         location.hash = '#/order/' + o.id;
       } catch (err) { toast('Не сохранилось: ' + err.message, 'error'); }
@@ -703,6 +711,19 @@ function viewSettings() {
       <button class="btn" type="submit">Сохранить имя</button>
     </form>
     <div class="card">
+      <h3>Оформление</h3>
+      <div class="themes">
+        ${[['base', 'Базовое'], ['studio', 'Студия'], ['night', 'Ночь']].map(([k, t]) => `
+          <button type="button" class="theme-opt ${(document.documentElement.dataset.theme || 'base') === k ? 'on' : ''}" data-theme="${k}">
+            <div class="sw ${k}"><i></i><i></i><i></i></div>${t}</button>`).join('')}
+      </div>
+      <p class="muted small">Выбор сохраняется на этом телефоне. «Базовое» — исходный вид.</p>
+    </div>
+    <div class="card">
+      <h3>Хранение фото</h3>
+      <p class="muted small">Полные фото макетов хранятся 2 месяца, потом удаляются автоматически, чтобы не закончилось бесплатное место. Миниатюры, размеры, м² и статистика остаются навсегда.</p>
+    </div>
+    <div class="card">
       <h3>Распознавание без интернета</h3>
       <p class="muted small">Загрузит распознаватель и языковые данные в память телефона (~10 МБ), чтобы фото распознавались офлайн.</p>
       <button class="btn" id="warm">⬇️ Подготовить</button>
@@ -712,6 +733,11 @@ function viewSettings() {
       <button class="btn danger" id="logout">Выйти</button>
     </div>
     <p class="muted small center">Фрески м² · версия ${window.APP_VERSION}</p>`;
+  $$('.theme-opt').forEach((b) => b.onclick = () => {
+    localStorage.setItem('fm2_theme', b.dataset.theme);
+    window.applyTheme(b.dataset.theme);
+    $$('.theme-opt').forEach((x) => x.classList.toggle('on', x === b));
+  });
   $('#prices').onsubmit = async (e) => {
     e.preventDefault();
     const pf = priceNum(e.target.pf.value), ph = priceNum(e.target.ph.value);
@@ -760,7 +786,7 @@ async function start() {
   state.profiles = cacheGet('profiles') || [];
   state.settings = cacheGet('settings') || {};
   route(); // сразу показываем то, что есть в кэше
-  if (state.user) refreshMeta();
+  if (state.user) refreshMeta().then(cleanupOldPhotos);
   if (!isConfigured) console.info('Демо-режим: заполните js/config.js, чтобы подключить Supabase');
 }
 start();

@@ -78,6 +78,20 @@ class SupabaseBackend {
     must(await this.sb.from('layouts').delete().eq('id', id));
     if (photoPath) await this.sb.storage.from('photos').remove([photoPath]);
   }
+  /** Удалить полные фото старше cutoff (миниатюры и данные остаются). Возвращает число удалённых. */
+  async cleanupPhotos(cutoffIso) {
+    let total = 0;
+    for (let round = 0; round < 10; round++) {
+      const rows = must(await this.sb.from('layouts').select('id, photo_path').not('photo_path', 'is', null).lt('created_at', cutoffIso).limit(100));
+      if (!rows.length) break;
+      const { error } = await this.sb.storage.from('photos').remove(rows.map((r) => r.photo_path));
+      if (error) throw new Error(error.message);
+      must(await this.sb.from('layouts').update({ photo_path: null }).in('id', rows.map((r) => r.id)));
+      total += rows.length;
+      if (rows.length < 100) break;
+    }
+    return total;
+  }
   async photoUrl(path) {
     if (!path) return null;
     const { data, error } = await this.sb.storage.from('photos').createSignedUrl(path, 3600);
@@ -161,6 +175,7 @@ class DemoBackend {
   }
   async deleteLayout(id) { const db = this.load(); db.layouts = db.layouts.filter((l) => l.id !== id); this.save(db); }
   async photoUrl() { return null; }
+  async cleanupPhotos() { return 0; }
   async getSettings() { return this.load().settings; }
   async saveSettings(patch) { const db = this.load(); Object.assign(db.settings, patch); this.save(db); }
   async stats(from, to) {
