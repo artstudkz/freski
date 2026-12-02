@@ -111,6 +111,10 @@ create policy "orders select" on public.orders for select to authenticated using
 create policy "orders insert" on public.orders for insert to authenticated with check (owner_id = auth.uid());
 create policy "orders update" on public.orders for update to authenticated using (owner_id = auth.uid() or is_shared) with check (true);
 create policy "orders delete" on public.orders for delete to authenticated using (owner_id = auth.uid() or is_shared);
+-- доступ к таблицам через API (только вошедшим; строки ограничивают правила выше)
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.profiles, public.settings, public.orders, public.layouts to authenticated;
+revoke all on public.profiles, public.settings, public.orders, public.layouts from anon;
 -- владельца заказа поменять нельзя
 revoke update on public.orders from authenticated;
 grant update (order_no, is_shared, client_name, city, work_date, price_fresco, price_handmade, updated_at) on public.orders to authenticated;
