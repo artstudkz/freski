@@ -26,3 +26,36 @@
 .dash-split { display: block; margin: -2px 0 6px; font-size: 14px; color: var(--muted); text-decoration: none; }
 .act-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .act-row .btn { width: 100%; padding-left: 8px; padding-right: 8px; white-space: nowrap; font-size: 16px; }
+
+/* отчёт картинкой */
+.report-btn { width: 100%; margin-top: 4px; }
+.report-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 8px; }
+.report-actions .btn { width: 100%; text-decoration: none; display: flex; align-items: center; justify-content: center; }
+.report-actions .btn:only-child { grid-column: 1 / -1; }
+.report-img { display: block; width: 100%; height: auto; border-radius: 14px; border: 1px solid var(--line); box-shadow: 0 6px 24px rgba(0,0,0,.08); margin-top: 6px; }
+
+/* итог недели */
+.week-sum { padding: 16px 18px; margin-bottom: 12px; animation: ws-in .45s cubic-bezier(.2,.8,.2,1) both; }
+.week-sum.out { animation: ws-out .25s ease forwards; }
+@keyframes ws-in { from { opacity: 0; transform: translateY(8px) scale(.98); } }
+@keyframes ws-out { to { opacity: 0; transform: scale(.96); } }
+.ws-head { display: flex; justify-content: space-between; align-items: center; font-size: 14px; font-weight: 600; color: var(--muted); }
+.ws-x { background: none; border: 0; color: var(--muted); font-size: 16px; padding: 4px 6px; margin: -4px -6px -4px 0; cursor: pointer; }
+.ws-sum { font-size: 34px; font-weight: 800; letter-spacing: -.02em; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.ws-delta { font-size: 15px; font-weight: 600; color: var(--muted); }
+.ws-delta.up { color: var(--ok); }
+.ws-delta.down { color: var(--err); }
+.ws-delta small { font-weight: 400; color: var(--muted); }
+.ws-bars { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; align-items: end; height: 92px; margin: 14px 0 8px; }
+.ws-day { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; gap: 4px; }
+.ws-day i { display: block; width: 100%; max-width: 30px; height: var(--h); min-height: 2px; border-radius: 6px; background: var(--ok); opacity: .55; transform-origin: bottom; animation: ws-bar .6s cubic-bezier(.2,.8,.2,1) both; }
+.ws-day:nth-child(2) i { animation-delay: .04s } .ws-day:nth-child(3) i { animation-delay: .08s } .ws-day:nth-child(4) i { animation-delay: .12s }
+.ws-day:nth-child(5) i { animation-delay: .16s } .ws-day:nth-child(6) i { animation-delay: .2s } .ws-day:nth-child(7) i { animation-delay: .24s }
+@keyframes ws-bar { from { transform: scaleY(0); } }
+.ws-day.best i { opacity: 1; }
+.ws-day.off i { background: var(--muted); opacity: .25; }
+.ws-day span { font-size: 12px; color: var(--muted); }
+.ws-day.off span { opacity: .6; }
+.ws-meta { font-size: 14px; color: var(--muted); margin-top: 2px; }
+.week-sum .btn.small { margin-top: 12px; }
+@media (prefers-reduced-motion: reduce) { .week-sum, .ws-day i { animation: none; } }

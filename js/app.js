@@ -3,6 +3,7 @@ import { db, isConfigured } from './db.js';
 import { recognizeLayout, recognizeSheet, getWorker, loadImage } from './ocr.js';
 import { calcArea, sumAreas, detectHandmade, printArea } from './parse.js';
 import * as M from './motivation.js';
+import { drawReport, canvasToBlob } from './report.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -99,6 +100,7 @@ const routes = [
   [/^#\/prints$/, viewPrints],
   [/^#\/print-review$/, viewPrintReview],
   [/^#\/print\/([\w-]+)$/, viewEditPrint],
+  [/^#\/report$/, viewReport],
 ];
 
 // направление перехода для анимаций: вперёд / назад / вкладка
@@ -266,6 +268,7 @@ function viewOrders() {
       </div>
     </div>
     ${M.isMoneyTheme() ? '<div id="dashTiles"></div>' : ''}
+    <div id="weekBox"></div>
     <div class="chips" id="filters">
       ${[['all', 'Все'], ['mine', 'Мои'], ['shared', '🤝 Общие']].map(([k, t]) => `<button class="chip ${state.ordersFilter === k ? 'on' : ''}" data-f="${k}">${t}</button>`).join('')}
       <button class="chip" id="btnPrints">🖨 Печать</button>
@@ -294,8 +297,8 @@ function viewOrders() {
     el.innerHTML = list.map(orderCard).join('');
     $$('.order-card', el).forEach((c) => c.onclick = () => { location.hash = '#/order/' + c.dataset.id; });
   };
-  loadCached('orders', () => db.listOrders(), (data) => { orders = data; state.orders = data; drawList(); drawDash(); });
-  loadPrints().then(drawDash);
+  loadCached('orders', () => db.listOrders(), (data) => { orders = data; state.orders = data; drawList(); drawDash(); drawWeek(); });
+  loadPrints().then(() => { drawDash(); drawWeek(); });
 }
 
 // ============================================================ тема «Заработок»: панель на главном
@@ -823,7 +826,9 @@ function viewStats() {
     </div>
     ${p.kind === 'custom' ? `<div class="grid2 card"><label>С<input type="date" id="pFrom" value="${r.from}"></label><label>По<input type="date" id="pTo" value="${r.to}"></label></div>`
     : `<div class="period"><button class="btn icon" id="prev">◀</button><b>${esc(r.label)}</b><button class="btn icon" id="next" ${p.offset >= 0 ? 'disabled' : ''}>▶</button></div>`}
-    <div id="statsBox"><div class="empty">Загрузка…</div></div>`;
+    <div id="statsBox"><div class="empty">Загрузка…</div></div>
+    <button class="btn big report-btn" id="btnReport">📄 Отчёт за ${p.kind === 'day' ? 'день' : p.kind === 'week' ? 'неделю' : p.kind === 'month' ? 'месяц' : 'период'} — картинкой</button>`;
+  $('#btnReport').onclick = () => { state.reportRange = r; location.hash = '#/report'; };
   $$('.chip').forEach((b) => b.onclick = () => {
     p.kind = b.dataset.k; p.offset = 0;
     if (p.kind === 'custom' && !p.from) { const m = periodRange({ kind: 'month', offset: 0 }); p.from = m.from; p.to = today(); }
@@ -873,6 +878,102 @@ function printStatsHTML(range) {
     <h3>🖨 Моя печать</h3>
     <div class="trow total"><span>${ps.length} ${plural(ps.length, 'полотно', 'полотна', 'полотен')}</span><b>${fmtM2(area)} м²</b><i>${money ? fmtMoney(money) : ''}</i></div>
   </a>`;
+}
+
+// ============================================================ отчёт картинкой
+const shortDate = (s) => fmtDate(s).slice(0, 5);
+function buildReportData(r) {
+  const me = myId();
+  const share = M.getShare();
+  const orders = (state.orders || [])
+    .filter((o) => o.work_date >= r.from && o.work_date <= r.to && M.myFactor(o, me) > 0 && (o.layouts || []).length)
+    .sort((a, b) => (a.work_date + a.order_no).localeCompare(b.work_date + b.order_no));
+  const oRows = orders.map((o) => {
+    const t = orderTotals(o);
+    return { date: shortDate(o.work_date), no: o.order_no, client: o.client_name, m2: t.total, money: t.hasMoney ? t.money * M.myFactor(o, me) : null, shared: o.is_shared };
+  });
+  const prints = (state.prints || [])
+    .filter((p) => (!p.owner_id || p.owner_id === me) && p.work_date >= r.from && p.work_date <= r.to)
+    .sort((a, b) => (a.work_date + (a.order_no || '')).localeCompare(b.work_date + (b.order_no || '')));
+  const pRows = prints.map((p) => ({ date: shortDate(p.work_date), no: p.order_no, client: p.client_name, size: `${dimStr(Number(p.width))}×${dimStr(Number(p.height))}`, m2: Number(p.area), money: printMoney(p) }));
+  const sum = {
+    oN: oRows.length, oM2: sumAreas(oRows.map((x) => x.m2)), oMoney: oRows.reduce((a, x) => a + (x.money || 0), 0),
+    pN: pRows.length, pM2: sumAreas(pRows.map((x) => x.m2)), pMoney: pRows.reduce((a, x) => a + (x.money || 0), 0),
+  };
+  sum.total = sum.oMoney + sum.pMoney;
+  const name = profileName(me);
+  const title = r.from === r.to ? fmtDate(r.from) : r.label === 'Свой период' || /–/.test(r.label) ? `${shortDate(r.from)} – ${fmtDate(r.to)}` : r.label;
+  return {
+    title, subtitle: name !== '—' && name !== 'Я' ? name : '',
+    orders: oRows, prints: pRows, sum,
+    footer: 'Фрески м² · ' + fmtDate(today()),
+    shareNote: oRows.some((x) => x.shared) && share < 1 ? '🤝 общий заказ — в ₸ ваша половина' : '',
+  };
+}
+async function viewReport() {
+  $('#title').textContent = 'Отчёт';
+  const r = state.reportRange;
+  if (!r) { goTo('#/stats'); return; }
+  const token = renderToken;
+  view.innerHTML = '<div class="empty">Готовлю отчёт…</div>';
+  if (!state.orders) {
+    state.orders = cacheGet('orders');
+    try { state.orders = await withTimeout(db.listOrders()); cacheSet('orders', state.orders); } catch (e) { console.warn(e); }
+  }
+  await loadPrints();
+  if (token !== renderToken) return;
+  const data = buildReportData(r);
+  const blob = await canvasToBlob(drawReport(data, { money: fmtMoney, m2: fmtM2 }));
+  if (token !== renderToken) return;
+  const fname = `Отчёт ${data.title.replace(/[^\wа-яё .–-]/gi, '')}.png`;
+  const file = new File([blob], fname, { type: 'image/png' });
+  const url = URL.createObjectURL(blob);
+  const canShare = !!navigator.canShare?.({ files: [file] });
+  view.innerHTML = `
+    <div class="report-actions">
+      ${canShare ? '<button class="btn primary big" id="rShare">📤 Поделиться</button>' : ''}
+      <a class="btn big ${canShare ? '' : 'primary'}" id="rSave" href="${url}" download="${esc(fname)}">⬇️ Сохранить</a>
+    </div>
+    <p class="muted small">${data.sum.oN} ${plural(data.sum.oN, 'заказ', 'заказа', 'заказов')} · ${data.sum.pN} ${plural(data.sum.pN, 'полотно', 'полотна', 'полотен')} печати · итого ${fmtMoney(data.sum.total)}</p>
+    <img class="report-img" src="${url}" alt="Отчёт">`;
+  if (canShare) $('#rShare').onclick = () => navigator.share({ files: [file], title: data.title }).catch(() => {});
+}
+
+// ============================================================ итог недели (в воскресенье вечером, в пн и вт)
+const DOW = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'];
+const DOW_FULL = ['понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье'];
+function drawWeek() {
+  const box = $('#weekBox'); if (!box || !state.orders) return;
+  const start = M.summaryWeekStart();
+  if (!start) { box.innerHTML = ''; return; }
+  const w = M.computeWeek(state.orders, myId(), state.prints || [], start);
+  if (localStorage.getItem('fm2_week_seen') === w.from || (!w.money && !w.layouts && !w.pN)) { box.innerHTML = ''; return; }
+  const sig = JSON.stringify([w.money, w.layouts, w.pN, w.prevMoney]);
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  const max = Math.max(...w.days.map((d) => d.money), 1);
+  const delta = w.prevMoney > 0 ? Math.round((w.money - w.prevMoney) / w.prevMoney * 100) : null;
+  const bi = w.days.indexOf(w.best);
+  const parts = [];
+  if (w.layouts) parts.push(`Монтаж ${fmtM2(w.oM2)} м² · ${w.layouts} ${plural(w.layouts, 'макет', 'макета', 'макетов')}`);
+  if (w.pN) parts.push(`Печать ${fmtM2(w.pM2)} м²`);
+  box.innerHTML = `
+    <section class="card week-sum">
+      <div class="ws-head"><span>Итог недели · ${shortDate(w.from)} – ${shortDate(w.to)}</span><button type="button" class="ws-x" id="wsX" aria-label="Скрыть">✕</button></div>
+      <div class="ws-sum">${fmtMoney(w.money)}</div>
+      ${delta == null ? '<div class="ws-delta">первая неделя для сравнения</div>'
+        : `<div class="ws-delta ${delta >= 0 ? 'up' : 'down'}">${delta >= 0 ? '▲' : '▼'} ${Math.abs(delta)}% к прошлой неделе <small>(${fmtMoney(w.prevMoney)})</small></div>`}
+      <div class="ws-bars">${w.days.map((d, i) => `<div class="ws-day ${d.off ? 'off' : ''} ${i === bi && d.money ? 'best' : ''}"><i style="--h:${Math.max(d.money ? 6 : 2, Math.round(d.money / max * 100))}%"></i><span>${DOW[i]}</span></div>`).join('')}</div>
+      ${parts.length ? `<div class="ws-meta">${parts.join(' · ')}</div>` : ''}
+      ${w.best.money ? `<div class="ws-meta">Лучший день — ${DOW_FULL[bi]}, ${fmtMoney(w.best.money)}</div>` : ''}
+      <button type="button" class="btn small" id="wsReport">📄 Отчёт за неделю</button>
+    </section>`;
+  $('#wsX').onclick = () => {
+    localStorage.setItem('fm2_week_seen', w.from);
+    const s = $('.week-sum', box); s.classList.add('out');
+    setTimeout(() => { box.innerHTML = ''; }, 260);
+  };
+  $('#wsReport').onclick = () => { state.reportRange = { from: w.from, to: w.to, label: `${shortDate(w.from)} – ${shortDate(w.to)}` }; location.hash = '#/report'; };
 }
 
 // ============================================================ печать (скрин таблицы Excel)

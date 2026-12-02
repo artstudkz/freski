@@ -201,3 +201,53 @@ export function getDaysOff() {
 }
 export function setDaysOff(arr) { localStorage.setItem('fm2_off', arr.join(',')); }
 export const isWorkday = (d, off = getDaysOff()) => !off.includes(d.getDay());
+
+// ---------- итог недели (пн–вс): деньги по дням, монтаж, печать, сравнение с прошлой неделей
+function weekMoney(orders, myId, prints, from, to, share) {
+  const days = new Map();
+  let oM2 = 0, layouts = 0, pM2 = 0, pN = 0, money = 0;
+  for (const o of orders || []) {
+    const f = myFactor(o, myId, share);
+    if (!f || o.work_date < from || o.work_date > to) continue;
+    for (const l of o.layouts || []) {
+      layouts++; oM2 += Number(l.area) || 0;
+      const m = layoutMoney(o, l);
+      if (m == null) continue;
+      money += m * f; days.set(o.work_date, (days.get(o.work_date) || 0) + m * f);
+    }
+  }
+  for (const p of prints || []) {
+    if ((p.owner_id && p.owner_id !== myId) || p.work_date < from || p.work_date > to) continue;
+    pN++; pM2 += Number(p.area) || 0;
+    if (p.price == null) continue;
+    const m = Number(p.area) * Number(p.price);
+    money += m; days.set(p.work_date, (days.get(p.work_date) || 0) + m);
+  }
+  return { days, oM2, layouts, pM2, pN, money };
+}
+/** start — понедельник недели (Date). */
+export function computeWeek(orders, myId, prints, start) {
+  const share = getShare();
+  const d0 = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+  const end = new Date(d0); end.setDate(d0.getDate() + 6);
+  const prevS = new Date(d0); prevS.setDate(d0.getDate() - 7);
+  const prevE = new Date(d0); prevE.setDate(d0.getDate() - 1);
+  const cur = weekMoney(orders, myId, prints, iso(d0), iso(end), share);
+  const prev = weekMoney(orders, myId, prints, iso(prevS), iso(prevE), share);
+  const off = getDaysOff();
+  const days = [];
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(d0); d.setDate(d0.getDate() + i);
+    days.push({ date: iso(d), money: cur.days.get(iso(d)) || 0, off: !isWorkday(d, off) });
+  }
+  const best = days.reduce((b, x) => (x.money > b.money ? x : b), { money: 0 });
+  return { from: iso(d0), to: iso(end), ...cur, days, best, prevMoney: prev.money };
+}
+/** Какую неделю показывать в «Итоге недели»: в воскресенье с 17:00 — текущую, в пн и вт — прошлую. Иначе null. */
+export function summaryWeekStart(now = new Date()) {
+  const dow = (now.getDay() + 6) % 7; // пн = 0
+  const mon = new Date(now.getFullYear(), now.getMonth(), now.getDate() - dow);
+  if (dow === 6 && now.getHours() >= 17) return mon;
+  if (dow <= 1) { mon.setDate(mon.getDate() - 7); return mon; }
+  return null;
+}
