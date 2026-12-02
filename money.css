@@ -44,7 +44,7 @@ html[data-theme="money"] header h1 {
 html[data-theme="money"] header#top.scrolled h1 { transform: scale(.62); }
 html[data-theme="money"] header .back { color: var(--green-ink); font-size: 38px; font-weight: 300; }
 html[data-theme="money"] #offline { background: var(--fill); color: var(--muted); }
-html[data-theme="money"] main { padding: 6px 16px 16px; view-transition-name: page; }
+html[data-theme="money"] main { padding: 6px 16px 16px; }
 
 /* ---------- карточки, текст ---------- */
 html[data-theme="money"] .card { background: var(--card); border: 0; box-shadow: none; border-radius: var(--r); padding: 16px; }
@@ -118,6 +118,7 @@ html[data-theme="money"] .goal-form input { margin: 0; font-size: 17px; }
 html[data-theme="money"] .dash-rings { display: flex; align-items: center; gap: 18px; margin-top: 16px; }
 html[data-theme="money"] .rings { width: 124px; height: 124px; flex: none; }
 html[data-theme="money"] .ring-fg { transition: stroke-dashoffset 1.3s cubic-bezier(.3, .9, .3, 1) .1s; }
+html[data-theme="money"] #dash.still .ring-fg { transition: none; }
 html[data-theme="money"] .r-month { stroke: var(--green); }
 html[data-theme="money"] .r-day { stroke: var(--blue); }
 html[data-theme="money"] .ring-bg { opacity: .18; }
@@ -135,12 +136,12 @@ html[data-theme="money"] .tile b { font-family: var(--round); font-size: 19px; f
 html[data-theme="money"] .tile small { font-size: 12px; color: var(--muted); }
 html[data-theme="money"] .dash-empty { display: block; text-decoration: none; color: var(--ink); font-weight: 500; }
 /* блоки панели появляются по очереди */
-html[data-theme="money"] #dash > *, html[data-theme="money"] #dashTiles > * { animation: m-rise .55s var(--ease) both; }
-html[data-theme="money"] .tiles .tile { animation: m-rise .55s var(--ease) both; }
-html[data-theme="money"] .tiles .tile:nth-child(1) { animation-delay: .06s; }
-html[data-theme="money"] .tiles .tile:nth-child(2) { animation-delay: .1s; }
-html[data-theme="money"] .tiles .tile:nth-child(3) { animation-delay: .14s; }
-html[data-theme="money"] .tiles .tile:nth-child(4) { animation-delay: .18s; }
+html[data-theme="money"] #dash.anim > *, html[data-theme="money"] #dashTiles.anim > * { animation: m-rise .55s var(--ease) both; }
+html[data-theme="money"] #dashTiles.anim .tile { animation: m-rise .55s var(--ease) both; }
+html[data-theme="money"] #dashTiles.anim .tile:nth-child(1) { animation-delay: .06s; }
+html[data-theme="money"] #dashTiles.anim .tile:nth-child(2) { animation-delay: .1s; }
+html[data-theme="money"] #dashTiles.anim .tile:nth-child(3) { animation-delay: .14s; }
+html[data-theme="money"] #dashTiles.anim .tile:nth-child(4) { animation-delay: .18s; }
 @keyframes m-rise { from { opacity: 0; transform: translateY(10px); } }
 
 /* ---------- проверка макета ---------- */
@@ -221,22 +222,25 @@ html[data-theme="money"] .toast.error { background: var(--err); }
 .confetti { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 45; pointer-events: none; }
 
 /* ---------- переходы между экранами (как в iOS) ---------- */
-::view-transition-group(page) { animation-duration: .42s; animation-timing-function: cubic-bezier(.2, .85, .25, 1); }
-::view-transition-old(page), ::view-transition-new(page) { animation-duration: .42s; animation-timing-function: cubic-bezier(.2, .85, .25, 1); mix-blend-mode: normal; }
-html[data-nav="forward"]::view-transition-old(page) { animation-name: m-out-left; }
-html[data-nav="forward"]::view-transition-new(page) { animation-name: m-in-right; }
-html[data-nav="back"]::view-transition-old(page) { animation-name: m-out-right; }
-html[data-nav="back"]::view-transition-new(page) { animation-name: m-in-left; }
-html[data-nav="up"]::view-transition-old(page) { animation-name: m-fade-out; }
-html[data-nav="up"]::view-transition-new(page) { animation-name: m-in-up; }
-html[data-nav="tab"]::view-transition-old(page) { animation: m-fade-out .18s ease-out both; }
-html[data-nav="tab"]::view-transition-new(page) { animation: m-fade-in .26s ease-out .05s both; }
-::view-transition-old(top), ::view-transition-new(top) { animation-duration: .3s; }
+/* весь экран (без шапки и нижнего меню) двигается целиком — размер не меняется, ничего не «растёт из угла» */
+::view-transition-group(root), ::view-transition-group(top), ::view-transition-group(nav) { animation: none; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: .42s; animation-timing-function: cubic-bezier(.2, .85, .25, 1); animation-fill-mode: both; mix-blend-mode: normal; }
+html[data-nav="forward"]::view-transition-old(root) { animation-name: m-out-left; }
+html[data-nav="forward"]::view-transition-new(root) { animation-name: m-in-right; box-shadow: -10px 0 30px rgba(0,0,0,.12); }
+html[data-nav="back"]::view-transition-old(root) { animation-name: m-out-right; z-index: 2; box-shadow: -10px 0 30px rgba(0,0,0,.12); }
+html[data-nav="back"]::view-transition-new(root) { animation-name: m-in-left; }
+html[data-nav="up"]::view-transition-old(root) { animation-name: m-fade-out; }
+html[data-nav="up"]::view-transition-new(root) { animation-name: m-in-up; }
+html[data-nav="tab"]::view-transition-old(root) { animation: m-fade-out .15s ease-out both; }
+html[data-nav="tab"]::view-transition-new(root) { animation: m-fade-in .22s ease-out both; }
+::view-transition-old(top), ::view-transition-new(top) { animation-duration: .25s; height: 100%; object-fit: none; object-position: left center; }
+::view-transition-old(nav), ::view-transition-new(nav) { animation: none; }
+::view-transition-old(nav) { opacity: 0; }
 @keyframes m-in-right { from { transform: translateX(100%); } }
 @keyframes m-out-left { to { transform: translateX(-28%); opacity: .6; } }
 @keyframes m-in-left { from { transform: translateX(-28%); opacity: .6; } }
 @keyframes m-out-right { to { transform: translateX(100%); } }
-@keyframes m-in-up { from { transform: translateY(40%); opacity: 0; } }
+@keyframes m-in-up { from { transform: translateY(30%); opacity: 0; } }
 @keyframes m-fade-out { to { opacity: 0; } }
 @keyframes m-fade-in { from { opacity: 0; transform: scale(.985); } }
 /* запасной вариант для старых браузеров: экран въезжает при открытии */

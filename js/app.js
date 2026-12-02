@@ -112,12 +112,15 @@ function navDirection(h) {
 function route() {
   const h = location.hash || '#/';
   const dir = navDirection(h);
-  const run = () => { renderRoute(); };
+  let done = false;
+  const run = () => { if (!done) { done = true; renderRoute(); } };
   const swiped = document.documentElement.dataset.swiped; delete document.documentElement.dataset.swiped;
   document.documentElement.dataset.nav = dir;
   if (swiped) { run(); return; }
-  if (M.isMoneyTheme() && document.startViewTransition && dir !== 'none' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    document.startViewTransition(run);
+  if (M.isMoneyTheme() && document.startViewTransition && dir !== 'none' && !document.hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const vt = document.startViewTransition(run);
+    vt.ready.catch(() => {}); vt.finished.catch(() => {});
+    setTimeout(run, 400); // если браузер не дал кадр (приложение в фоне) — показать экран без анимации
   } else {
     run();
     if (M.isMoneyTheme() && dir !== 'none') { view.classList.remove('enter'); void view.offsetWidth; view.classList.add('enter'); }
@@ -257,7 +260,11 @@ function viewOrders() {
     <div id="list"><div class="empty">Загрузка…</div></div>`;
   $('#btnCam').onclick = () => pickPhotos('camera');
   $('#btnGal').onclick = () => pickPhotos('gallery');
-  $$('#filters .chip').forEach((b) => b.onclick = () => { state.ordersFilter = b.dataset.f; viewOrders(); });
+  $$('#filters .chip').forEach((b) => b.onclick = () => {
+    state.ordersFilter = b.dataset.f;
+    $$('#filters .chip').forEach((x) => x.classList.toggle('on', x === b));
+    drawList();
+  });
   $('#search').oninput = (e) => { state.ordersSearch = e.target.value.trim(); drawList(); };
 
   let orders = [];
@@ -282,6 +289,15 @@ function monthName(d = new Date(), form = 'prep') {
 function drawDash() {
   const box = $('#dash'); if (!box || !state.orders) return;
   const d = M.computeDashboard(state.orders, myId());
+  // без изменений не перерисовываем (иначе всё моргает); анимация появления — только в первый раз
+  const sig = JSON.stringify(d);
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  const first = !state.dashSig, changed = !!state.dashSig && state.dashSig !== sig;
+  state.dashSig = sig;
+  box.classList.toggle('anim', first);            // появление — один раз за запуск
+  box.classList.toggle('still', !first && !changed); // при возврате без изменений кольца не перезаполняются
+  if ($('#dashTiles')) $('#dashTiles').classList.toggle('anim', first);
   if (!d.priced) {
     if ($('#dashTiles')) $('#dashTiles').innerHTML = '';
     box.innerHTML = `<a class="card dash-empty" href="#/settings">💰 Задайте цены за м² в Настройках — и здесь будет видно, сколько вы зарабатываете.</a>`;
@@ -935,11 +951,11 @@ function initGestures() {
   addEventListener('scroll', onScroll, { passive: true });
   // свайп от левого края — назад (в установленном приложении на iPhone своего жеста нет)
   const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
-  let sx = 0, sy = 0, dx = 0, active = false;
+  let sx = 0, sy = 0, dx = 0, active = false, startHash = '';
   addEventListener('touchstart', (e) => {
     const t = e.touches[0];
     active = M.isMoneyTheme() && standalone && t.clientX < 24 && $('#top .back').style.visibility !== 'hidden';
-    sx = t.clientX; sy = t.clientY; dx = 0;
+    sx = t.clientX; sy = t.clientY; dx = 0; startHash = location.hash;
   }, { passive: true });
   addEventListener('touchmove', (e) => {
     if (!active) return;
@@ -956,7 +972,13 @@ function initGestures() {
     view.style.transition = 'transform .25s cubic-bezier(.2,.8,.2,1), opacity .25s';
     if (dx > innerWidth * 0.3) {
       view.style.transform = `translateX(${innerWidth}px)`; view.style.opacity = '0';
-      setTimeout(() => { view.style.transition = 'none'; view.style.transform = ''; view.style.opacity = ''; document.documentElement.dataset.swiped = '1'; history.back(); }, 200);
+      document.documentElement.dataset.swiped = '1'; // экран уже уехал — без второй анимации
+      setTimeout(() => {
+        view.style.transition = 'none'; view.style.transform = ''; view.style.opacity = '';
+        // если телефон уже сам вернул назад своим жестом — второй раз не возвращаемся
+        if (location.hash !== startHash) return;
+        history.back();
+      }, 200);
     } else { view.style.transform = ''; view.style.opacity = ''; }
   });
 }
