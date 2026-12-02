@@ -15,13 +15,16 @@
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="themes.css">
   <link rel="stylesheet" href="themes2.css">
+  <link rel="stylesheet" href="money.css">
   <script>
-    window.APP_VERSION = '1.3.1';
-    window.THEME_COLORS = { base: '#7a2b2b', studio: '#f6f1ea', night: '#111214', pop: '#f1ece4', neon: '#050505', comic: '#fff7df', soft: '#f2695a' };
+    window.APP_VERSION = '1.4.0';
+    window.THEME_COLORS = { base: '#7a2b2b', studio: '#f6f1ea', night: '#111214', pop: '#f1ece4', neon: '#050505', comic: '#fff7df', soft: '#f2695a', money: '#f2f2f7' };
     window.applyTheme = function (t) {
       if (!window.THEME_COLORS[t]) t = 'base';
       document.documentElement.dataset.theme = t;
-      var m = document.querySelector('meta[name=theme-color]'); if (m) m.content = window.THEME_COLORS[t];
+      var c = window.THEME_COLORS[t];
+      if (t === 'money' && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches) c = '#000000';
+      var m = document.querySelector('meta[name=theme-color]'); if (m) m.content = c;
     };
     try { window.applyTheme(localStorage.getItem('fm2_theme') || 'base'); } catch (e) {}
   </script>

@@ -2,6 +2,7 @@
 import { db, isConfigured } from './db.js';
 import { recognizeLayout, getWorker, loadImage } from './ocr.js';
 import { calcArea, sumAreas, detectHandmade } from './parse.js';
+import * as M from './motivation.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -97,7 +98,33 @@ const routes = [
   [/^#\/settings$/, viewSettings],
 ];
 
-async function route() {
+// направление перехода для анимаций: вперёд / назад / вкладка
+const navStack = [];
+function navDirection(h) {
+  const isTab = /^#?\/?$|^#\/(stats|settings)$/.test(h);
+  if (navStack.length > 1 && navStack[navStack.length - 2] === h) { navStack.pop(); return 'back'; }
+  if (navStack[navStack.length - 1] === h) return 'none';
+  if (isTab) { navStack.length = 0; navStack.push(h); return 'tab'; }
+  navStack.push(h);
+  return h === '#/review' ? 'up' : 'forward';
+}
+
+function route() {
+  const h = location.hash || '#/';
+  const dir = navDirection(h);
+  const run = () => { renderRoute(); };
+  const swiped = document.documentElement.dataset.swiped; delete document.documentElement.dataset.swiped;
+  document.documentElement.dataset.nav = dir;
+  if (swiped) { run(); return; }
+  if (M.isMoneyTheme() && document.startViewTransition && dir !== 'none' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    document.startViewTransition(run);
+  } else {
+    run();
+    if (M.isMoneyTheme() && dir !== 'none') { view.classList.remove('enter'); void view.offsetWidth; view.classList.add('enter'); }
+  }
+}
+
+async function renderRoute() {
   renderToken++;
   window.scrollTo(0, 0);
   if (!state.user) return viewLogin();
@@ -217,10 +244,12 @@ function updateProgress(item) {
 function viewOrders() {
   $('#title').textContent = 'Заказы';
   view.innerHTML = `
+    ${M.isMoneyTheme() ? '<div id="dash"></div>' : ''}
     <div class="actions">
       <button class="btn primary huge" id="btnCam">📷 Сфотографировать макет</button>
       <button class="btn huge2" id="btnGal">🖼 Выбрать из галереи</button>
     </div>
+    ${M.isMoneyTheme() ? '<div id="dashTiles"></div>' : ''}
     <div class="chips" id="filters">
       ${[['all', 'Все'], ['mine', 'Мои'], ['shared', '🤝 Общие']].map(([k, t]) => `<button class="chip ${state.ordersFilter === k ? 'on' : ''}" data-f="${k}">${t}</button>`).join('')}
       <input class="search" id="search" type="search" inputmode="numeric" placeholder="№ заказа" value="${esc(state.ordersSearch)}">
@@ -242,16 +271,73 @@ function viewOrders() {
     el.innerHTML = list.map(orderCard).join('');
     $$('.order-card', el).forEach((c) => c.onclick = () => { location.hash = '#/order/' + c.dataset.id; });
   };
-  loadCached('orders', () => db.listOrders(), (data) => { orders = data; state.orders = data; drawList(); });
+  loadCached('orders', () => db.listOrders(), (data) => { orders = data; state.orders = data; drawList(); drawDash(); });
+}
+
+// ============================================================ тема «Заработок»: панель на главном
+function monthName(d = new Date(), form = 'prep') {
+  const n = ['январе', 'феврале', 'марте', 'апреле', 'мае', 'июне', 'июле', 'августе', 'сентябре', 'октябре', 'ноябре', 'декабре'];
+  return form === 'prep' ? n[d.getMonth()] : d.toLocaleDateString('ru-RU', { month: 'long' });
+}
+function drawDash() {
+  const box = $('#dash'); if (!box || !state.orders) return;
+  const d = M.computeDashboard(state.orders, myId());
+  if (!d.priced) {
+    if ($('#dashTiles')) $('#dashTiles').innerHTML = '';
+    box.innerHTML = `<a class="card dash-empty" href="#/settings">💰 Задайте цены за м² в Настройках — и здесь будет видно, сколько вы зарабатываете.</a>`;
+    return;
+  }
+  const pct = d.goal ? Math.round(d.month / d.goal * 100) : 0;
+  const dayP = d.todayTarget ? d.today / d.todayTarget : (d.goal ? 1 : 0);
+  const n = d.left && d.avgLayout ? Math.ceil(d.left / d.avgLayout) : null;
+  const m2 = d.left && d.pricePerM2 ? d.left / d.pricePerM2 : null;
+  box.innerHTML = `
+    <section class="dash card">
+      <div class="dash-label">Заработано в ${monthName()}</div>
+      <div class="dash-sum" id="dSum">${fmtMoney(d.month)}</div>
+      ${d.goal ? `<button type="button" class="dash-goal" id="goalBtn">из ${fmtMoney(d.goal)} · <b>${pct}%</b></button>`
+        : '<button type="button" class="btn small dash-setgoal" id="goalBtn">🎯 Поставить цель на месяц</button>'}
+      <form class="goal-form" id="goalForm" hidden>
+        <input name="g" inputmode="numeric" placeholder="Цель на месяц, ₸" value="${d.goal ? Math.round(d.goal).toLocaleString('ru-RU') : ''}">
+        <button class="btn primary small" type="submit">Готово</button>
+      </form>
+      ${d.goal ? `
+      <div class="dash-rings">
+        ${M.ringsSVG(d.month / d.goal, dayP)}
+        <div class="legend">
+          <div class="lg m"><span>Месяц</span><b>${pct}%</b><small>${d.left > 0 ? 'осталось ' + fmtMoney(d.left) : 'цель выполнена 🎉'}</small></div>
+          <div class="lg d"><span>Сегодня</span><b id="dToday">${fmtMoney(d.today)}</b><small>${d.todayTarget > 0 && d.today < d.todayTarget ? 'план ' + fmtMoney(d.todayTarget) : 'план выполнен ✓'}</small></div>
+        </div>
+      </div>` : ''}
+    </section>`;
+  const tilesBox = $('#dashTiles');
+  if (tilesBox) tilesBox.innerHTML = `
+    <div class="tiles">
+      ${d.goal && d.left > 0 && n ? `<div class="tile"><span>До цели</span><b>≈ ${n} ${plural(n, 'макет', 'макета', 'макетов')}</b><small>${m2 ? '≈ ' + fmtM2(m2) + ' м²' : ''}</small></div>` : ''}
+      <div class="tile"><span>Прогноз на ${monthName(new Date(), 'nom')}</span><b>${d.forecast ? fmtMoney(d.forecast) : '—'}</b><small>в таком темпе</small></div>
+      <div class="tile"><span>Серия</span><b>${d.streak ? '🔥 ' + d.streak + ' ' + plural(d.streak, 'день', 'дня', 'дней') : '—'}</b><small>${d.streak ? (d.todayHasWork ? 'макеты каждый день' : 'добавьте макет сегодня') : 'начните сегодня'}</small></div>
+      <div class="tile"><span>Рекорд дня</span><b>${d.bestDay.money ? fmtMoney(d.bestDay.money) : '—'}</b><small>${d.bestDay.date ? fmtDate(d.bestDay.date) : ''}</small></div>
+    </div>`;
+  M.countUp($('#dSum'), d.month, fmtMoney, 'month');
+  M.countUp($('#dToday'), d.today, fmtMoney, 'today');
+  M.animateRings(box);
+  $('#goalBtn').onclick = () => { const f = $('#goalForm'); f.hidden = !f.hidden; if (!f.hidden) f.g.focus(); };
+  $('#goalForm').onsubmit = (e) => {
+    e.preventDefault();
+    const v = Number(String(e.target.g.value).replace(/\D/g, ''));
+    M.setGoal(v || 0); M.haptic(); drawDash();
+  };
 }
 
 function orderCard(o) {
   const t = orderTotals(o);
   const hasHand = t.hand > 0;
+  const mf = M.myFactor(o, myId());
+  const moneyMode = M.isMoneyTheme() && t.hasMoney && mf > 0;
   return `<div class="card order-card ${o.is_shared ? 'shared' : ''}" data-id="${o.id}">
     <div class="row">
       <div class="ono">№ ${esc(o.order_no)}</div>
-      <div class="area">${fmtM2(t.total)} м²</div>
+      ${moneyMode ? `<div class="area money">${fmtMoney(t.money * mf)}<small>${fmtM2(t.total)} м²${mf < 1 ? ' · ваша доля' : ''}</small></div>` : `<div class="area">${fmtM2(t.total)} м²</div>`}
     </div>
     <div class="row sub">
       <div>${esc([o.client_name, o.city].filter(Boolean).join(' · ') || '—')}</div>
@@ -292,6 +378,7 @@ function layoutFormHTML(v, { showOrder = false, sharedValue = false, orderHint =
       ${!v.height ? '<span class="hint">Не распознано — введите вручную</span>' : ''}
     </label>
     <div class="area-box"><span id="formula"></span><b id="areaOut">0,00 м²</b></div>
+    <div class="earn-live" id="earnOut" hidden></div>
     <label class="switch ${v.handmade ? 'on-hand' : ''}" id="handSw">
       <input type="checkbox" name="handmade" ${v.handmade ? 'checked' : ''}>
       <span class="slider"></span><span>✋ Ручная работа</span>
@@ -308,12 +395,22 @@ function widthRow(w, i) {
     <button type="button" class="btn icon del-w" title="Удалить полотно">✕</button></div>`;
 }
 
-function bindLayoutForm(form) {
+function bindLayoutForm(form, money = null) {
   const recalc = () => {
     const ws = $$('input[name=w]', form).map((i) => num(i.value)).filter((x) => x);
     const h = num(form.height.value);
     const a = calcArea(ws, h);
     $('#areaOut', form).textContent = fmtM2(a) + ' м²';
+    const eo = $('#earnOut', form);
+    if (eo && money && M.isMoneyTheme()) {
+      const pr = money.price(form.handmade.checked), f = money.factor();
+      eo.hidden = pr == null || !a;
+      if (pr != null && a) {
+        const v = a * pr * f;
+        eo.innerHTML = `<span>Вы заработаете${f < 1 ? ' (ваша доля)' : ''}</span><b>+${fmtMoney(v)}</b>`;
+        eo.classList.remove('pulse'); void eo.offsetWidth; eo.classList.add('pulse');
+      }
+    }
     const allSame = ws.length > 1 && ws.every((x) => x === ws[0]);
     const wTxt = ws.length === 1 ? ws[0] : allSame ? `${ws.length} × ${ws[0]}` : '(' + ws.join(' + ') + ')';
     $('#formula', form).textContent = ws.length && h ? `${wTxt} × ${h} мм =` : 'Площадь:';
@@ -331,8 +428,8 @@ function bindLayoutForm(form) {
     }
     recalc();
   });
-  form.handmade.onchange = () => { handTouched = true; $('#handSw', form).classList.toggle('on-hand', form.handmade.checked); };
-  if (form.shared) form.shared.onchange = () => $('#sharedSw', form).classList.toggle('on-shared', form.shared.checked);
+  form.handmade.onchange = () => { handTouched = true; $('#handSw', form).classList.toggle('on-hand', form.handmade.checked); recalc(); };
+  if (form.shared) form.shared.onchange = () => { $('#sharedSw', form).classList.toggle('on-shared', form.shared.checked); recalc(); };
   $('#addPanel', form).onclick = () => {
     const box = $('#widths', form);
     const last = $$('input[name=w]', box).pop();
@@ -407,13 +504,18 @@ async function viewReview() {
       </div>
     </form>`;
   const form = $('#lf');
-  bindLayoutForm(form);
+  const priceSrc = () => findExistingOrder(form.orderNo.value.trim()) || state.settings || {};
+  bindLayoutForm(form, {
+    price: (hand) => { const s = priceSrc(); const p = hand ? s.price_handmade : s.price_fresco; return p != null ? Number(p) : null; },
+    factor: () => (form.shared.checked ? M.getShare() : 1),
+  });
   $('#prevImg').onclick = () => showImage(item.url);
   form.orderNo.addEventListener('input', () => {
     const ex = findExistingOrder(form.orderNo.value.trim());
     $('#orderHint').textContent = orderHintText(ex);
     form.shared.checked = ex ? ex.is_shared : false;
     $('#sharedSw').classList.toggle('on-shared', form.shared.checked);
+    form.dispatchEvent(new Event('input'));
   });
   $('#cancel').onclick = () => { state.queue = []; location.hash = '#/'; };
   if ($('#skip')) $('#skip').onclick = () => nextInQueue();
@@ -423,9 +525,12 @@ async function viewReview() {
     if (d.errors.length) { toast('Заполните: ' + d.errors.join(', '), 'error'); return; }
     const btn = form.querySelector('[type=submit]'); btn.disabled = true; btn.textContent = 'Сохраняю…';
     try {
+      const before = M.isMoneyTheme() && state.orders ? M.computeDashboard(state.orders, myId()) : null;
+      const ordersBefore = state.orders;
       const order = await saveLayout(d, item, r);
       state.lastOrderId = order.id;
-      toast(`Сохранено в заказ № ${order.order_no}: ${fmtM2(calcArea(d.widths, d.height))} м²`, 'ok');
+      if (before) celebrate(before, ordersBefore, order, d);
+      else toast(`Сохранено в заказ № ${order.order_no}: ${fmtM2(calcArea(d.widths, d.height))} м²`, 'ok');
       nextInQueue(order.id);
     } catch (err) {
       console.error(err);
@@ -433,6 +538,28 @@ async function viewReview() {
       btn.disabled = false; btn.textContent = '💾 Сохранить';
     }
   };
+}
+
+// после сохранения макета: «+₸», остаток до цели, рекорды, конфетти
+function celebrate(before, ordersBefore, order, d) {
+  const area = calcArea(d.widths, d.height);
+  const o = (state.orders || []).find((x) => x.id === order.id) || order;
+  const pr = d.handmade ? o.price_handmade : o.price_fresco;
+  const gain = pr != null ? area * Number(pr) * M.myFactor(o, myId()) : 0;
+  if (!gain) { toast(`Сохранено: ${fmtM2(area)} м²`, 'ok'); return; }
+  const after = state.orders !== ordersBefore ? M.computeDashboard(state.orders, myId()) : null;
+  const lines = [];
+  let party = false;
+  if (after) {
+    if (after.goal && before.month < after.goal && after.month >= after.goal) { lines.push('🎯 Цель месяца выполнена!'); party = true; }
+    else if (after.goal && after.left > 0) lines.push(`До цели ${fmtMoney(after.left)}`);
+    if (before.todayTarget > 0 && before.today < before.todayTarget && after.today >= before.todayTarget) { lines.push('✅ План на сегодня выполнен'); party = true; }
+    if (before.bestDay.money > 0 && after.today > before.bestDay.money && before.today <= before.bestDay.money) { lines.push('🏆 Новый рекорд дня!'); party = true; }
+    if (before.bestMonth.money > 0 && after.month > before.bestMonth.money && before.month <= before.bestMonth.money && before.bestMonth.key !== after.monthKey) { lines.push('🏆 Лучший месяц!'); party = true; }
+  }
+  M.haptic(party ? [20, 60, 20] : 15);
+  M.showGain(gain, lines, fmtMoney);
+  if (party) setTimeout(M.confetti, 250);
 }
 
 function findExistingOrder(no) {
@@ -607,7 +734,10 @@ function viewEditLayout(orderId, layoutId) {
       <div class="btns"><button class="btn primary big" type="submit">💾 Сохранить</button>
       <button class="btn ghost" type="button" id="cancel">Отмена</button></div></form>`;
     const form = $('#lf');
-    bindLayoutForm(form);
+    bindLayoutForm(form, {
+      price: (hand) => { const p = hand ? o.price_handmade : o.price_fresco; return p != null ? Number(p) : null; },
+      factor: () => M.myFactor(o, myId()) || 1,
+    });
     if ($('#prevImg')) $('#prevImg').onclick = async () => showImage((l.photo_path && await db.photoUrl(l.photo_path).catch(() => null)) || l.thumb);
     $('#cancel').onclick = () => history.back();
     form.onsubmit = async (e) => {
@@ -713,12 +843,23 @@ function viewSettings() {
     <div class="card">
       <h3>Оформление</h3>
       <div class="themes">
-        ${[['base', 'Базовое'], ['studio', 'Студия'], ['night', 'Ночь'], ['pop', 'Поп'], ['neon', 'Неон'], ['comic', 'Комикс'], ['soft', 'Мягкая']].map(([k, t]) => `
+        ${[['base', 'Базовое'], ['studio', 'Студия'], ['night', 'Ночь'], ['pop', 'Поп'], ['neon', 'Неон'], ['comic', 'Комикс'], ['soft', 'Мягкая'], ['money', 'Заработок']].map(([k, t]) => `
           <button type="button" class="theme-opt ${(document.documentElement.dataset.theme || 'base') === k ? 'on' : ''}" data-theme="${k}">
             <div class="sw ${k}"><i></i><i></i><i></i></div>${t}</button>`).join('')}
       </div>
       <p class="muted small">Выбор сохраняется на этом телефоне. «Базовое» — исходный вид.</p>
     </div>
+    ${M.isMoneyTheme() ? `<form class="card" id="motForm">
+      <h3>Мотивация</h3>
+      <label>Цель на месяц, ₸<input name="g" inputmode="numeric" value="${M.getGoal() ? M.getGoal().toLocaleString('ru-RU') : ''}" placeholder="например 1 500 000"></label>
+      <label>Общие заказы в моём заработке</label>
+      <div class="seg" id="shareSeg">
+        <button type="button" data-v="0.5" class="${M.getShare() === 0.5 ? 'on' : ''}">Пополам</button>
+        <button type="button" data-v="1" class="${M.getShare() === 1 ? 'on' : ''}">Целиком</button>
+      </div>
+      <p class="muted small">Цель и доля хранятся на этом телефоне — у каждого свои.</p>
+      <button class="btn primary big" type="submit">Сохранить</button>
+    </form>` : ''}
     <div class="card">
       <h3>Хранение фото</h3>
       <p class="muted small">Полные фото макетов хранятся 2 месяца, потом удаляются автоматически, чтобы не закончилось бесплатное место. Миниатюры, размеры, м² и статистика остаются навсегда.</p>
@@ -738,10 +879,21 @@ function viewSettings() {
       <button class="btn" id="forceUpd">🔄 Обновить приложение</button>
     </div>`;
   $$('.theme-opt').forEach((b) => b.onclick = () => {
+    const was = M.isMoneyTheme();
     localStorage.setItem('fm2_theme', b.dataset.theme);
     window.applyTheme(b.dataset.theme);
+    if (was !== M.isMoneyTheme()) { const y = scrollY; viewSettings(); scrollTo(0, y); return; }
     $$('.theme-opt').forEach((x) => x.classList.toggle('on', x === b));
   });
+  if ($('#motForm')) {
+    $$('#shareSeg button').forEach((b) => b.onclick = () => { $$('#shareSeg button').forEach((x) => x.classList.toggle('on', x === b)); M.haptic(8); });
+    $('#motForm').onsubmit = (e) => {
+      e.preventDefault();
+      M.setGoal(Number(String(e.target.g.value).replace(/\D/g, '')) || 0);
+      M.setShare(Number($('#shareSeg .on').dataset.v));
+      toast('Сохранено', 'ok');
+    };
+  }
   $('#prices').onsubmit = async (e) => {
     e.preventDefault();
     const pf = priceNum(e.target.pf.value), ph = priceNum(e.target.ph.value);
@@ -776,12 +928,46 @@ function showImage(src) {
   const m = $('#modal'); $('#modalImg').src = src; m.hidden = false;
 }
 
+// ============================================================ тема «Заработок»: жесты и шапка
+function initGestures() {
+  const top = $('#top');
+  const onScroll = () => top.classList.toggle('scrolled', scrollY > 8);
+  addEventListener('scroll', onScroll, { passive: true });
+  // свайп от левого края — назад (в установленном приложении на iPhone своего жеста нет)
+  const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+  let sx = 0, sy = 0, dx = 0, active = false;
+  addEventListener('touchstart', (e) => {
+    const t = e.touches[0];
+    active = M.isMoneyTheme() && standalone && t.clientX < 24 && $('#top .back').style.visibility !== 'hidden';
+    sx = t.clientX; sy = t.clientY; dx = 0;
+  }, { passive: true });
+  addEventListener('touchmove', (e) => {
+    if (!active) return;
+    const t = e.touches[0];
+    dx = Math.max(0, t.clientX - sx);
+    if (Math.abs(t.clientY - sy) > dx && dx < 20) { active = false; view.style.transform = ''; return; }
+    view.style.transition = 'none';
+    view.style.transform = `translateX(${dx}px)`;
+    view.style.opacity = String(1 - Math.min(dx / innerWidth, 1) * 0.4);
+  }, { passive: true });
+  addEventListener('touchend', () => {
+    if (!active) return;
+    active = false;
+    view.style.transition = 'transform .25s cubic-bezier(.2,.8,.2,1), opacity .25s';
+    if (dx > innerWidth * 0.3) {
+      view.style.transform = `translateX(${innerWidth}px)`; view.style.opacity = '0';
+      setTimeout(() => { view.style.transition = 'none'; view.style.transform = ''; view.style.opacity = ''; document.documentElement.dataset.swiped = '1'; history.back(); }, 200);
+    } else { view.style.transform = ''; view.style.opacity = ''; }
+  });
+}
+
 // ============================================================ старт
 async function start() {
   $('#camInput').onchange = (e) => onFiles(e.target.files);
   $('#galInput').onchange = (e) => onFiles(e.target.files);
   $('#modal').onclick = () => { $('#modal').hidden = true; $('#modalImg').src = ''; };
   window.addEventListener('hashchange', route);
+  initGestures();
   window.addEventListener('online', () => setOffline(false));
   window.addEventListener('offline', () => setOffline(true));
   setOffline(!navigator.onLine);
