@@ -112,6 +112,13 @@ function navDirection(h) {
   return h === '#/review' || h === '#/print-review' ? 'up' : 'forward';
 }
 
+// уйти со служебного экрана (проверка, редактирование) так, чтобы «Назад» на него не возвращал
+function goTo(h) {
+  if (navStack.length > 1 && navStack[navStack.length - 2] === h) { history.back(); return; }
+  navStack.pop();
+  location.replace(h);
+}
+
 function route() {
   const h = location.hash || '#/';
   const dir = navDirection(h);
@@ -119,10 +126,10 @@ function route() {
   const run = () => { if (!done) { done = true; renderRoute(); } };
   const swiped = document.documentElement.dataset.swiped; delete document.documentElement.dataset.swiped;
   document.documentElement.dataset.nav = dir;
-  if (swiped) { run(); return; }
+  if (swiped) { run(); resetSwipe(); return; }
   if (M.isMoneyTheme() && document.startViewTransition && dir !== 'none' && !document.hidden && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     const vt = document.startViewTransition(run);
-    vt.ready.catch(() => {}); vt.finished.catch(() => {});
+    vt.ready.catch(() => {}); vt.finished.catch(() => {}); vt.updateCallbackDone?.catch(() => {});
     setTimeout(run, 400); // если браузер не дал кадр (приложение в фоне) — показать экран без анимации
   } else {
     run();
@@ -499,7 +506,7 @@ function readLayoutForm(form) {
 async function viewReview() {
   $('#title').textContent = 'Проверка макета';
   const item = state.queue[state.queueIndex];
-  if (!item) { location.hash = state.presetOrderId ? '#/order/' + state.presetOrderId : '#/'; return; }
+  if (!item) { goTo(state.presetOrderId ? '#/order/' + state.presetOrderId : '#/'); return; }
   const token = renderToken;
   const counter = state.queue.length > 1 ? `<div class="counter">Фото ${state.queueIndex + 1} из ${state.queue.length}</div>` : '';
   if (!item.result) {
@@ -547,7 +554,7 @@ async function viewReview() {
     $('#sharedSw').classList.toggle('on-shared', form.shared.checked);
     form.dispatchEvent(new Event('input'));
   });
-  $('#cancel').onclick = () => { state.queue = []; location.hash = '#/'; };
+  $('#cancel').onclick = () => { state.queue = []; goTo(state.presetOrderId ? '#/order/' + state.presetOrderId : '#/'); };
   if ($('#skip')) $('#skip').onclick = () => nextInQueue();
   form.onsubmit = async (e) => {
     e.preventDefault();
@@ -611,7 +618,7 @@ function nextInQueue(orderId) {
   state.queueIndex++;
   if (state.queueIndex < state.queue.length) { route(); return; }
   state.queue = [];
-  location.hash = orderId ? '#/order/' + orderId : '#/';
+  goTo(orderId ? '#/order/' + orderId : '#/');
 }
 
 async function saveLayout(d, item, r) {
@@ -704,7 +711,7 @@ function drawOrder(o) {
     const on = e.target.checked;
     if (!on && o.owner_id !== myId() && !confirm('Заказ станет личным заказом ' + profileName(o.owner_id) + ' и пропадёт из вашего списка. Продолжить?')) { e.target.checked = true; return; }
     if (await save({ is_shared: on }, on ? 'Заказ теперь общий 🤝' : 'Заказ теперь личный')) {
-      if (!on && o.owner_id !== myId()) { location.hash = '#/'; return; }
+      if (!on && o.owner_id !== myId()) { goTo('#/'); return; }
       drawOrder(o);
     } else e.target.checked = !on;
   };
@@ -715,7 +722,7 @@ function drawOrder(o) {
   $('#addGal').onclick = () => { state.presetOrderId = o.id; pickPhotos('gallery', o.order_no); };
   $('#delOrder').onclick = async () => {
     if (!confirm(`Удалить заказ № ${o.order_no} и все его макеты (${o.layouts.length})? Это нельзя отменить.`)) return;
-    try { await withTimeout(db.deleteOrder(o.id)); localStorage.removeItem('fm2_c_order_' + o.id); toast('Заказ удалён', 'ok'); location.hash = '#/'; }
+    try { await withTimeout(db.deleteOrder(o.id)); localStorage.removeItem('fm2_c_order_' + o.id); toast('Заказ удалён', 'ok'); goTo('#/'); }
     catch (e) { toast('Не удалось удалить: ' + e.message, 'error'); }
   };
   $$('.layout-card').forEach((c) => {
@@ -780,7 +787,7 @@ function viewEditLayout(orderId, layoutId) {
       try {
         await withTimeout(db.updateLayout(l.id, { texture: d.texture, widths: d.widths, height: d.height, is_handmade: d.handmade, area: calcArea(d.widths, d.height) }));
         toast('Сохранено', 'ok');
-        location.hash = '#/order/' + o.id;
+        goTo('#/order/' + o.id);
       } catch (err) { toast('Не сохранилось: ' + err.message, 'error'); }
     };
   });
@@ -919,7 +926,7 @@ function printRowHTML(r, i) {
 async function viewPrintReview() {
   $('#title').textContent = 'Печать';
   const sh = state.sheet;
-  if (!sh) { location.hash = '#/prints'; return; }
+  if (!sh) { goTo('#/prints'); return; }
   const token = renderToken;
   if (!sh.rows) {
     view.innerHTML = `
@@ -986,7 +993,7 @@ async function viewPrintReview() {
     $$('.prow').pop().querySelector('[name=width]').focus();
     totals();
   };
-  $('#cancelS').onclick = () => { state.sheet = null; location.hash = '#/'; };
+  $('#cancelS').onclick = () => { state.sheet = null; history.back(); };
   $('#savePrints').onclick = async (e) => {
     totals();
     const sel = rows.filter((r) => r.on && r.area);
@@ -1003,7 +1010,7 @@ async function viewPrintReview() {
       URL.revokeObjectURL(sh.url); state.sheet = null;
       const area = sumAreas(sel.map((r) => r.area));
       const gain = price != null ? area * price : 0;
-      location.hash = '#/prints';
+      goTo('#/prints');
       if (before && gain) {
         const after = M.computeDashboard(state.orders, myId(), state.prints || []);
         const lines = [`🖨 ${fmtM2(area)} м² печати`];
@@ -1206,6 +1213,7 @@ function showImage(src) {
 }
 
 // ============================================================ тема «Заработок»: жесты и шапка
+function resetSwipe() { view.style.transition = 'none'; view.style.transform = ''; view.style.opacity = ''; }
 function initGestures() {
   const top = $('#top');
   const onScroll = () => top.classList.toggle('scrolled', scrollY > 8);
@@ -1222,7 +1230,7 @@ function initGestures() {
     if (!active) return;
     const t = e.touches[0];
     dx = Math.max(0, t.clientX - sx);
-    if (Math.abs(t.clientY - sy) > dx && dx < 20) { active = false; view.style.transform = ''; return; }
+    if (Math.abs(t.clientY - sy) > dx && dx < 20) { active = false; resetSwipe(); return; }
     view.style.transition = 'none';
     view.style.transform = `translateX(${dx}px)`;
     view.style.opacity = String(1 - Math.min(dx / innerWidth, 1) * 0.4);
@@ -1235,13 +1243,13 @@ function initGestures() {
       view.style.transform = `translateX(${innerWidth}px)`; view.style.opacity = '0';
       document.documentElement.dataset.swiped = '1'; // экран уже уехал — без второй анимации
       setTimeout(() => {
-        view.style.transition = 'none'; view.style.transform = ''; view.style.opacity = '';
         // если телефон уже сам вернул назад своим жестом — второй раз не возвращаемся
-        if (location.hash !== startHash) return;
-        history.back();
+        if (location.hash !== startHash) { delete document.documentElement.dataset.swiped; resetSwipe(); return; }
+        history.back(); // экран вернётся на место, когда новый уже нарисован (в route) — без мелькания
       }, 200);
     } else { view.style.transform = ''; view.style.opacity = ''; }
   });
+  addEventListener('touchcancel', () => { if (active) { active = false; resetSwipe(); } });
 }
 
 // ============================================================ старт
