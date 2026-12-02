@@ -1,0 +1,26 @@
+/* Печать: проверка строк из скрина таблицы и список. Работает во всех темах (через переменные темы). */
+.prow { padding: 12px; margin-bottom: 8px; transition: opacity .2s; }
+.prow.off { opacity: .45; }
+.prow input { margin: 0; padding: 8px 10px; font-size: 16px; min-width: 0; }
+.prow-top, .prow-dims, .prow-bottom { display: flex; align-items: center; gap: 6px; }
+.prow-dims, .prow-bottom { margin-top: 6px; }
+.prow .pno { width: 78px; flex: none; font-weight: 700; }
+.prow .pclient { flex: 1; }
+.prow .ptex { flex: 1; }
+.prow-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.prow-tags:empty { display: none; }
+.prow-dims input[name=width], .prow-dims input[name=height] { width: 76px; flex: none; text-align: center; font-weight: 600; }
+.prow-dims span { color: var(--muted); }
+.prow .parea { flex: 1; text-align: right; font-size: 18px; white-space: nowrap; }
+.prow-bottom input[type=date] { width: auto; min-height: 0; font-size: 15px; padding: 6px 8px; }
+
+.prow input.bad { border-color: var(--err); background: var(--miss); }
+.pcheck { margin: 0; flex: none; display: grid; place-items: center; width: 34px; height: 34px; cursor: pointer; }
+.pcheck input { display: none; }
+.pcheck .box { width: 24px; height: 24px; border-radius: 7px; border: 2px solid var(--line); background: var(--card); display: grid; place-items: center; transition: background .15s, border-color .15s; }
+.pcheck input:checked + .box { background: var(--ok); border-color: var(--ok); }
+.pcheck input:checked + .box::after { content: '✓'; color: #fff; font-size: 15px; font-weight: 800; }
+.print-card { cursor: pointer; }
+.print-card:active { transform: scale(.99); }
+.prints-stat { display: block; text-decoration: none; color: inherit; }
+.dash-split { display: block; margin: -2px 0 6px; font-size: 14px; color: var(--muted); text-decoration: none; }

@@ -1,7 +1,7 @@
 // Фрески м² — интерфейс приложения
 import { db, isConfigured } from './db.js';
-import { recognizeLayout, getWorker, loadImage } from './ocr.js';
-import { calcArea, sumAreas, detectHandmade } from './parse.js';
+import { recognizeLayout, recognizeSheet, getWorker, loadImage } from './ocr.js';
+import { calcArea, sumAreas, detectHandmade, printArea } from './parse.js';
 import * as M from './motivation.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -96,6 +96,9 @@ const routes = [
   [/^#\/order\/([\w-]+)\/layout\/([\w-]+)$/, viewEditLayout],
   [/^#\/stats$/, viewStats],
   [/^#\/settings$/, viewSettings],
+  [/^#\/prints$/, viewPrints],
+  [/^#\/print-review$/, viewPrintReview],
+  [/^#\/print\/([\w-]+)$/, viewEditPrint],
 ];
 
 // направление перехода для анимаций: вперёд / назад / вкладка
@@ -106,7 +109,7 @@ function navDirection(h) {
   if (navStack[navStack.length - 1] === h) return 'none';
   if (isTab) { navStack.length = 0; navStack.push(h); return 'tab'; }
   navStack.push(h);
-  return h === '#/review' ? 'up' : 'forward';
+  return h === '#/review' || h === '#/print-review' ? 'up' : 'forward';
 }
 
 function route() {
@@ -251,18 +254,22 @@ function viewOrders() {
     <div class="actions">
       <button class="btn primary huge" id="btnCam">📷 Сфотографировать макет</button>
       <button class="btn huge2" id="btnGal">🖼 Выбрать из галереи</button>
+      <button class="btn" id="btnSheet">🖨 Печать — скрин таблицы</button>
     </div>
     ${M.isMoneyTheme() ? '<div id="dashTiles"></div>' : ''}
     <div class="chips" id="filters">
       ${[['all', 'Все'], ['mine', 'Мои'], ['shared', '🤝 Общие']].map(([k, t]) => `<button class="chip ${state.ordersFilter === k ? 'on' : ''}" data-f="${k}">${t}</button>`).join('')}
+      <button class="chip" id="btnPrints">🖨 Печать</button>
       <input class="search" id="search" type="search" inputmode="numeric" placeholder="№ заказа" value="${esc(state.ordersSearch)}">
     </div>
     <div id="list"><div class="empty">Загрузка…</div></div>`;
   $('#btnCam').onclick = () => pickPhotos('camera');
   $('#btnGal').onclick = () => pickPhotos('gallery');
-  $$('#filters .chip').forEach((b) => b.onclick = () => {
+  $('#btnSheet').onclick = () => pickSheet();
+  $('#btnPrints').onclick = () => { location.hash = '#/prints'; };
+  $$('#filters .chip[data-f]').forEach((b) => b.onclick = () => {
     state.ordersFilter = b.dataset.f;
-    $$('#filters .chip').forEach((x) => x.classList.toggle('on', x === b));
+    $$('#filters .chip[data-f]').forEach((x) => x.classList.toggle('on', x === b));
     drawList();
   });
   $('#search').oninput = (e) => { state.ordersSearch = e.target.value.trim(); drawList(); };
@@ -279,6 +286,7 @@ function viewOrders() {
     $$('.order-card', el).forEach((c) => c.onclick = () => { location.hash = '#/order/' + c.dataset.id; });
   };
   loadCached('orders', () => db.listOrders(), (data) => { orders = data; state.orders = data; drawList(); drawDash(); });
+  loadPrints().then(drawDash);
 }
 
 // ============================================================ тема «Заработок»: панель на главном
@@ -288,7 +296,7 @@ function monthName(d = new Date(), form = 'prep') {
 }
 function drawDash() {
   const box = $('#dash'); if (!box || !state.orders) return;
-  const d = M.computeDashboard(state.orders, myId());
+  const d = M.computeDashboard(state.orders, myId(), state.prints || []);
   // без изменений не перерисовываем (иначе всё моргает); анимация появления — только в первый раз
   const sig = JSON.stringify(d);
   if (box.dataset.sig === sig) return;
@@ -311,6 +319,7 @@ function drawDash() {
     <section class="dash card">
       <div class="dash-label">Заработано в ${monthName()}</div>
       <div class="dash-sum" id="dSum">${fmtMoney(d.month)}</div>
+      ${d.monthPrint > 0 ? `<a class="dash-split" href="#/prints">Монтаж ${fmtMoney(d.month - d.monthPrint)} · Печать ${fmtMoney(d.monthPrint)} ›</a>` : ''}
       ${d.goal ? `<button type="button" class="dash-goal" id="goalBtn">из ${fmtMoney(d.goal)} · <b>${pct}%</b></button>`
         : '<button type="button" class="btn small dash-setgoal" id="goalBtn">🎯 Поставить цель на месяц</button>'}
       <form class="goal-form" id="goalForm" hidden>
@@ -322,7 +331,7 @@ function drawDash() {
         ${M.ringsSVG(d.month / d.goal, dayP)}
         <div class="legend">
           <div class="lg m"><span>Месяц</span><b>${pct}%</b><small>${d.left > 0 ? 'осталось ' + fmtMoney(d.left) : 'цель выполнена 🎉'}</small></div>
-          <div class="lg d"><span>Сегодня</span><b id="dToday">${fmtMoney(d.today)}</b><small>${d.todayTarget > 0 && d.today < d.todayTarget ? 'план ' + fmtMoney(d.todayTarget) : 'план выполнен ✓'}</small></div>
+          <div class="lg d"><span>Сегодня</span><b id="dToday">${fmtMoney(d.today)}</b><small>${d.dayOff ? 'выходной' : d.todayTarget > 0 && d.today < d.todayTarget ? 'план ' + fmtMoney(d.todayTarget) : 'план выполнен ✓'}</small></div>
         </div>
       </div>` : ''}
     </section>`;
@@ -331,7 +340,10 @@ function drawDash() {
     <div class="tiles">
       ${d.goal && d.left > 0 && n ? `<div class="tile"><span>До цели</span><b>≈ ${n} ${plural(n, 'макет', 'макета', 'макетов')}</b><small>${m2 ? '≈ ' + fmtM2(m2) + ' м²' : ''}</small></div>` : ''}
       <div class="tile"><span>Прогноз на ${monthName(new Date(), 'nom')}</span><b>${d.forecast ? fmtMoney(d.forecast) : '—'}</b><small>в таком темпе</small></div>
-      <div class="tile"><span>Серия</span><b>${d.streak ? '🔥 ' + d.streak + ' ' + plural(d.streak, 'день', 'дня', 'дней') : '—'}</b><small>${d.streak ? (d.todayHasWork ? 'макеты каждый день' : 'добавьте макет сегодня') : 'начните сегодня'}</small></div>
+      <div class="tile today-tile"><span>На сегодня</span>${d.dayOff ? '<b>Выходной 😌</b><small>отдыхайте</small>'
+        : !d.goal ? '<b>—</b><small>поставьте цель</small>'
+        : d.todayLeft > 0 ? `<b>≈ ${d.todayLayouts || 1} ${plural(d.todayLayouts || 1, 'макет', 'макета', 'макетов')}</b><small>${d.todayM2 ? '≈ ' + fmtM2(d.todayM2) + ' м² · ' : ''}${fmtMoney(d.todayLeft)}</small>`
+        : '<b>План ✓</b><small>всё, что дальше — сверху</small>'}</div>
       <div class="tile"><span>Рекорд дня</span><b>${d.bestDay.money ? fmtMoney(d.bestDay.money) : '—'}</b><small>${d.bestDay.date ? fmtDate(d.bestDay.date) : ''}</small></div>
     </div>`;
   M.countUp($('#dSum'), d.month, fmtMoney, 'month');
@@ -541,7 +553,7 @@ async function viewReview() {
     if (d.errors.length) { toast('Заполните: ' + d.errors.join(', '), 'error'); return; }
     const btn = form.querySelector('[type=submit]'); btn.disabled = true; btn.textContent = 'Сохраняю…';
     try {
-      const before = M.isMoneyTheme() && state.orders ? M.computeDashboard(state.orders, myId()) : null;
+      const before = M.isMoneyTheme() && state.orders ? M.computeDashboard(state.orders, myId(), state.prints || []) : null;
       const ordersBefore = state.orders;
       const order = await saveLayout(d, item, r);
       state.lastOrderId = order.id;
@@ -563,7 +575,7 @@ function celebrate(before, ordersBefore, order, d) {
   const pr = d.handmade ? o.price_handmade : o.price_fresco;
   const gain = pr != null ? area * Number(pr) * M.myFactor(o, myId()) : 0;
   if (!gain) { toast(`Сохранено: ${fmtM2(area)} м²`, 'ok'); return; }
-  const after = state.orders !== ordersBefore ? M.computeDashboard(state.orders, myId()) : null;
+  const after = state.orders !== ordersBefore ? M.computeDashboard(state.orders, myId(), state.prints || []) : null;
   const lines = [];
   let party = false;
   if (after) {
@@ -573,9 +585,12 @@ function celebrate(before, ordersBefore, order, d) {
     if (before.bestDay.money > 0 && after.today > before.bestDay.money && before.today <= before.bestDay.money) { lines.push('🏆 Новый рекорд дня!'); party = true; }
     if (before.bestMonth.money > 0 && after.month > before.bestMonth.money && before.month <= before.bestMonth.money && before.bestMonth.key !== after.monthKey) { lines.push('🏆 Лучший месяц!'); party = true; }
   }
-  M.haptic(party ? [20, 60, 20] : 15);
-  M.showGain(gain, lines, fmtMoney);
-  if (party) setTimeout(M.confetti, 250);
+  // показываем после перехода на экран заказа — чтобы анимации не мешали друг другу
+  setTimeout(() => {
+    M.haptic(party ? [20, 60, 20] : 15);
+    M.showGain(gain, lines, fmtMoney);
+    if (party) setTimeout(M.confetti, 350);
+  }, 480);
 }
 
 function findExistingOrder(no) {
@@ -807,11 +822,13 @@ function viewStats() {
   });
   if ($('#prev')) { $('#prev').onclick = () => { p.offset--; viewStats(); }; $('#next').onclick = () => { if (p.offset < 0) { p.offset++; viewStats(); } }; }
   if ($('#pFrom')) { $('#pFrom').onchange = (e) => { p.from = e.target.value; viewStats(); }; $('#pTo').onchange = (e) => { p.to = e.target.value; viewStats(); }; }
-  loadCached(`stats_${r.from}_${r.to}`, () => db.stats(r.from, r.to), drawStats);
+  loadCached(`stats_${r.from}_${r.to}`, () => db.stats(r.from, r.to), (rows) => drawStats(rows, r));
+  loadPrints().then(() => { if (state.lastStats) drawStats(state.lastStats, r); });
 }
 
-function drawStats(rows) {
+function drawStats(rows, range) {
   const box = $('#statsBox'); if (!box) return;
+  state.lastStats = rows;
   const agg = (filter) => {
     const rs = rows.filter(filter);
     const part = (hand) => {
@@ -835,7 +852,242 @@ function drawStats(rows) {
       <div class="trow"><span>🎨 Фрески</span><b>${fmtM2(b.a.f.area)} м²</b><i>${b.a.f.hasMoney ? fmtMoney(b.a.f.money) : ''}</i></div>
       <div class="trow hand"><span>✋ Ручные</span><b>${fmtM2(b.a.h.area)} м²</b><i>${b.a.h.hasMoney ? fmtMoney(b.a.h.money) : ''}</i></div>
       <div class="trow total"><span>Итого</span><b>${fmtM2(b.a.total)} м²</b><i>${b.a.hasMoney ? fmtMoney(b.a.money) : ''}</i></div>
-    </div>`).join('') + (rows.some((r) => r.money != null && Number(r.priced_area) < Number(r.area)) ? '<p class="muted small">Часть заказов без цены — в деньгах учтены только заказы с ценой.</p>' : '');
+    </div>`).join('') + printStatsHTML(range) + (rows.some((r) => r.money != null && Number(r.priced_area) < Number(r.area)) ? '<p class="muted small">Часть заказов без цены — в деньгах учтены только заказы с ценой.</p>' : '');
+}
+function printStatsHTML(range) {
+  if (!range || !state.prints) return '';
+  const ps = state.prints.filter((p) => p.work_date >= range.from && p.work_date <= range.to);
+  if (!ps.length) return '';
+  const area = sumAreas(ps.map((p) => p.area));
+  const money = ps.reduce((s, p) => s + (printMoney(p) || 0), 0);
+  return `<a class="card stat prints-stat" href="#/prints">
+    <h3>🖨 Моя печать</h3>
+    <div class="trow total"><span>${ps.length} ${plural(ps.length, 'полотно', 'полотна', 'полотен')}</span><b>${fmtM2(area)} м²</b><i>${money ? fmtMoney(money) : ''}</i></div>
+  </a>`;
+}
+
+// ============================================================ печать (скрин таблицы Excel)
+const printMoney = (p) => (p.price != null ? Number(p.area) * Number(p.price) : null);
+const dimStr = (x) => (x == null || x === '' ? '' : String(x).replace('.', ','));
+const dimNum = (v) => { const n = Number(String(v ?? '').replace(/\s/g, '').replace(',', '.')); return Number.isFinite(n) && n > 0 && n <= 30 ? Math.round(n * 1000) / 1000 : null; };
+const printKey = (p) => [p.order_no ?? p.orderNo ?? '', Number(p.width).toFixed(3), Number(p.height).toFixed(3), p.work_date ?? p.date].join('|');
+
+/** Загрузить печать (тихо: если сервер недоступен — остаётся кэш). */
+async function loadPrints() {
+  if (!state.prints) state.prints = cacheGet('prints');
+  try { const ps = await withTimeout(db.listPrints(), 10000); state.prints = ps; cacheSet('prints', ps); } catch (e) { console.warn('Печать:', e.message); }
+  return state.prints;
+}
+
+function pickSheet() { const i = $('#sheetInput'); i.value = ''; i.click(); }
+function onSheet(file) {
+  const sh = state.sheet = { file, url: URL.createObjectURL(file), progress: { text: 'Готовлю…', p: 0 } };
+  sh.promise = recognizeSheet(file, (text, p) => {
+    sh.progress = { text, p };
+    if (state.sheet !== sh) return;
+    const b = $('#ocrBar'), t = $('#ocrText');
+    if (b) b.style.width = Math.round(p * 100) + '%';
+    if (t) t.textContent = text;
+  }).then((rows) => { sh.rows = rows; }).catch((e) => { console.error(e); sh.error = e.message || String(e); sh.rows = []; });
+  if (location.hash === '#/print-review') route(); else location.hash = '#/print-review';
+}
+
+function printRowHTML(r, i) {
+  return `<div class="card prow ${r.on ? '' : 'off'}" data-i="${i}">
+    <div class="prow-top">
+      <label class="pcheck"><input type="checkbox" name="on" ${r.on ? 'checked' : ''}><span class="box"></span></label>
+      <input name="orderNo" class="pno" inputmode="numeric" value="${esc(r.orderNo || '')}" placeholder="№">
+      <input name="client" class="pclient" value="${esc(r.client || '')}" placeholder="Клиент">
+    </div>
+    <div class="prow-dims">
+      <input name="width" inputmode="decimal" value="${dimStr(r.width)}" placeholder="шир.">
+      <span>×</span>
+      <input name="height" inputmode="decimal" value="${dimStr(r.height)}" placeholder="выс.">
+      <span>м</span>
+      <b class="parea"></b>
+    </div>
+    <div class="prow-bottom">
+      <input name="texture" class="ptex" value="${esc(r.texture || '')}" placeholder="Фактура">
+      <input name="date" type="date" value="${esc(r.date || today())}">
+    </div>
+    <div class="prow-tags">${r.dup ? '<span class="badge">уже добавлено</span>' : ''}${!r.sure && r.ok ? '<span class="badge hand">проверьте размеры</span>' : ''}${r.note ? `<span class="badge light">${esc(r.note)}</span>` : ''}</div>
+  </div>`;
+}
+
+async function viewPrintReview() {
+  $('#title').textContent = 'Печать';
+  const sh = state.sheet;
+  if (!sh) { location.hash = '#/prints'; return; }
+  const token = renderToken;
+  if (!sh.rows) {
+    view.innerHTML = `
+      <div class="card review-wait">
+        <img class="preview" src="${sh.url}" alt="">
+        <div class="progress"><div id="ocrBar" style="width:${Math.round((sh.progress?.p || 0) * 100)}%"></div></div>
+        <div id="ocrText" class="muted">${esc(sh.progress?.text || 'Распознаю…')}</div>
+      </div>
+      <button class="btn" id="cancelS">Отмена</button>`;
+    $('#cancelS').onclick = () => { state.sheet = null; history.back(); };
+    await sh.promise;
+    if (token !== renderToken) return;
+  }
+  const existing = (await loadPrints()) || [];
+  if (token !== renderToken) return;
+  // уже добавленные строки (одинаковые строки в таблице бывают — считаем по количеству)
+  const have = new Map();
+  for (const p of existing) have.set(printKey(p), (have.get(printKey(p)) || 0) + 1);
+  if (!sh.view) sh.view = sh.rows.map((r) => { const k = printKey(r); const n = have.get(k) || 0; if (n) have.set(k, n - 1); return { ...r, dup: n > 0, on: !n && r.ok }; });
+  const rows = sh.view;
+  const price = state.settings?.price_print != null ? Number(state.settings.price_print) : null;
+  view.innerHTML = `
+    <div class="card">
+      <img class="preview tap" src="${sh.url}" alt="" id="sheetImg">
+      ${sh.error ? `<p class="note warn">Не удалось распознать: ${esc(sh.error)}. Добавьте строки вручную.</p>` : ''}
+      <p class="muted small">${rows.length ? `Найдено строк: <b>${rows.length}</b>. Сверьте размеры с таблицей; снимите галочку, если строку добавлять не нужно.` : 'Строки не найдены. Сделайте скрин крупнее или добавьте строки вручную.'}</p>
+      ${price == null ? '<p class="note warn">Цена печати за м² не задана (Настройки → Цены) — будут считаться только м².</p>' : ''}
+    </div>
+    <div id="prows">${rows.map(printRowHTML).join('')}</div>
+    <button type="button" class="btn small" id="addRow">＋ Добавить строку</button>
+    <div class="card totals" id="ptot"></div>
+    <div class="btns">
+      <button class="btn primary big" id="savePrints">💾 Сохранить</button>
+      <button class="btn ghost" id="cancelS">Отмена</button>
+    </div>`;
+  const read = (card) => {
+    const r = rows[Number(card.dataset.i)];
+    const f = (n) => $(`[name=${n}]`, card);
+    Object.assign(r, {
+      on: f('on').checked, orderNo: f('orderNo').value.trim() || null, client: f('client').value.trim() || null,
+      texture: f('texture').value.trim() || null, width: dimNum(f('width').value), height: dimNum(f('height').value), date: f('date').value || today(),
+    });
+    r.area = r.width && r.height ? printArea(r.width, r.height) : 0;
+    card.classList.toggle('off', !r.on);
+    $('.parea', card).textContent = fmtM2(r.area) + ' м²';
+    f('width').classList.toggle('bad', !r.width); f('height').classList.toggle('bad', !r.height);
+    return r;
+  };
+  const totals = () => {
+    $$('.prow').forEach(read);
+    const sel = rows.filter((r) => r.on && r.area);
+    const area = sumAreas(sel.map((r) => r.area));
+    $('#ptot').innerHTML = `<div class="trow total"><span>${sel.length} ${plural(sel.length, 'полотно', 'полотна', 'полотен')}</span><b>${fmtM2(area)} м²</b><i>${price != null ? fmtMoney(area * price) : ''}</i></div>`;
+    $('#savePrints').textContent = sel.length ? `💾 Сохранить ${sel.length} ${plural(sel.length, 'строку', 'строки', 'строк')}` : 'Нечего сохранять';
+    $('#savePrints').disabled = !sel.length;
+  };
+  $('#prows').addEventListener('input', totals);
+  $('#prows').addEventListener('change', totals);
+  $('#sheetImg').onclick = () => showImage(sh.url);
+  $('#addRow').onclick = () => {
+    const last = rows[rows.length - 1] || {};
+    rows.push({ orderNo: last.orderNo || '', client: last.client || '', texture: last.texture || '', width: null, height: null, date: last.date || today(), on: true, ok: true, sure: true });
+    $('#prows').insertAdjacentHTML('beforeend', printRowHTML(rows[rows.length - 1], rows.length - 1));
+    $$('.prow').pop().querySelector('[name=width]').focus();
+    totals();
+  };
+  $('#cancelS').onclick = () => { state.sheet = null; location.hash = '#/'; };
+  $('#savePrints').onclick = async (e) => {
+    totals();
+    const sel = rows.filter((r) => r.on && r.area);
+    const bad = sel.filter((r) => !r.width || !r.height);
+    if (bad.length) { toast('Проверьте размеры в отмеченных строках', 'error'); return; }
+    const btn = e.target; btn.disabled = true; btn.textContent = 'Сохраняю…';
+    try {
+      const before = M.isMoneyTheme() && state.orders ? M.computeDashboard(state.orders, myId(), state.prints || []) : null;
+      await withTimeout(db.addPrints(sel.map((r) => ({
+        order_no: r.orderNo, client_name: r.client, texture: r.texture, width: r.width, height: r.height,
+        work_date: r.date, note: r.note || null, price: price,
+      }))), 20000);
+      await loadPrints();
+      URL.revokeObjectURL(sh.url); state.sheet = null;
+      const area = sumAreas(sel.map((r) => r.area));
+      const gain = price != null ? area * price : 0;
+      location.hash = '#/prints';
+      if (before && gain) {
+        const after = M.computeDashboard(state.orders, myId(), state.prints || []);
+        const lines = [`🖨 ${fmtM2(area)} м² печати`];
+        let party = false;
+        if (after.goal && before.month < after.goal && after.month >= after.goal) { lines.push('🎯 Цель месяца выполнена!'); party = true; }
+        else if (after.goal && after.left > 0) lines.push(`до цели ${fmtMoney(after.left)}`);
+        if (before.todayTarget > 0 && before.today < before.todayTarget && after.today >= before.todayTarget) { lines.push('✅ План на сегодня'); party = true; }
+        setTimeout(() => { M.haptic(party ? [20, 60, 20] : 15); M.showGain(gain, lines, fmtMoney); if (party) setTimeout(M.confetti, 350); }, 480);
+      } else toast(`Печать добавлена: ${fmtM2(area)} м²${gain ? ' · ' + fmtMoney(gain) : ''}`, 'ok');
+    } catch (err) {
+      console.error(err);
+      toast('Не сохранилось: ' + (navigator.onLine ? err.message : 'нет интернета'), 'error');
+      btn.disabled = false; totals();
+    }
+  };
+  totals();
+}
+
+function viewPrints() {
+  $('#title').textContent = 'Печать';
+  view.innerHTML = `
+    <div class="actions"><button class="btn primary huge" id="addSheet">🖨 Добавить скрин таблицы</button></div>
+    <div id="plist"><div class="empty">Загрузка…</div></div>`;
+  $('#addSheet').onclick = () => pickSheet();
+  const draw = () => {
+    const box = $('#plist'); if (!box) return;
+    const ps = state.prints || [];
+    if (!ps.length) { box.innerHTML = '<div class="empty">Печати пока нет.<br>Сделайте скрин таблицы в Excel и добавьте его сюда.</div>'; return; }
+    const s = state.settings || {};
+    const noPrice = ps.filter((p) => p.price == null);
+    const month = today().slice(0, 7);
+    const mp = ps.filter((p) => p.work_date.slice(0, 7) === month);
+    const byDate = new Map();
+    for (const p of ps) (byDate.get(p.work_date) || byDate.set(p.work_date, []).get(p.work_date)).push(p);
+    box.innerHTML = `
+      <div class="card totals">
+        <div class="trow total"><span>За этот месяц</span><b>${fmtM2(sumAreas(mp.map((p) => p.area)))} м²</b><i>${mp.some((p) => p.price != null) ? fmtMoney(mp.reduce((a, p) => a + (printMoney(p) || 0), 0)) : ''}</i></div>
+        ${noPrice.length && s.price_print != null ? `<button class="btn small" id="applyPrice">Применить цену ${fmtMoney(s.price_print)}/м² к строкам без цены (${noPrice.length})</button>` : ''}
+      </div>
+      ${[...byDate].map(([d, list]) => `
+        <h3 class="section">${fmtDate(d)} <span class="muted small">· ${fmtM2(sumAreas(list.map((p) => p.area)))} м²${list.some((p) => p.price != null) ? ' · ' + fmtMoney(list.reduce((a, p) => a + (printMoney(p) || 0), 0)) : ''}</span></h3>
+        ${list.map((p) => `<div class="card print-card" data-id="${p.id}">
+          <div class="row"><div class="ono">№ ${esc(p.order_no || '—')}</div><div class="area">${fmtM2(p.area)} м²</div></div>
+          <div class="row sub"><div>${esc([p.client_name, p.texture].filter(Boolean).join(' · ') || '—')}</div><div>${dimStr(p.width)} × ${dimStr(p.height)} м</div></div>
+          ${p.note || p.price != null ? `<div class="badges">${p.note ? `<span class="badge light">${esc(p.note)}</span>` : ''}${p.price != null ? `<span class="badge money">${fmtMoney(printMoney(p))}</span>` : ''}</div>` : ''}
+        </div>`).join('')}`).join('')}`;
+    $$('.print-card', box).forEach((c) => c.onclick = () => { location.hash = '#/print/' + c.dataset.id; });
+    if ($('#applyPrice')) $('#applyPrice').onclick = async (e) => {
+      e.target.disabled = true;
+      try { for (const p of noPrice) await withTimeout(db.updatePrint(p.id, { price: s.price_print })); await loadPrints(); draw(); toast('Цена применена', 'ok'); }
+      catch (err) { toast('Не сохранилось: ' + err.message, 'error'); e.target.disabled = false; }
+    };
+  };
+  if (state.prints) draw();
+  loadPrints().then(draw);
+}
+
+function viewEditPrint(id) {
+  $('#title').textContent = 'Строка печати';
+  const p = (state.prints || []).find((x) => x.id === id);
+  if (!p) { loadPrints().then(() => { if ((state.prints || []).some((x) => x.id === id)) route(); else view.innerHTML = '<div class="empty">Строка не найдена</div>'; }); view.innerHTML = '<div class="empty">Загрузка…</div>'; return; }
+  view.innerHTML = `<form class="card" id="pf">
+    <div class="grid2"><label>№ заказа<input name="no" inputmode="numeric" value="${esc(p.order_no || '')}"></label><label>Дата<input name="date" type="date" value="${esc(p.work_date)}"></label></div>
+    <label>Клиент<input name="client" value="${esc(p.client_name || '')}"></label>
+    <label>Фактура<input name="texture" value="${esc(p.texture || '')}"></label>
+    <div class="grid2"><label>Ширина, м<input name="w" inputmode="decimal" value="${dimStr(p.width)}"></label><label>Высота, м<input name="h" inputmode="decimal" value="${dimStr(p.height)}"></label></div>
+    <label>Примечание<input name="note" value="${esc(p.note || '')}"></label>
+    <div class="area-box"><span>Площадь:</span><b id="pa">${fmtM2(p.area)} м²</b></div>
+    <div class="btns"><button class="btn primary big" type="submit">💾 Сохранить</button>
+    <button class="btn danger" type="button" id="delP">🗑 Удалить строку</button></div></form>`;
+  const f = $('#pf');
+  f.oninput = () => { const w = dimNum(f.w.value), h = dimNum(f.h.value); $('#pa').textContent = fmtM2(w && h ? printArea(w, h) : 0) + ' м²'; };
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const w = dimNum(f.w.value), h = dimNum(f.h.value);
+    if (!w || !h) { toast('Размеры — в метрах, например 2,9', 'error'); return; }
+    try {
+      await withTimeout(db.updatePrint(p.id, { order_no: f.no.value.trim() || null, client_name: f.client.value.trim() || null, texture: f.texture.value.trim() || null, width: w, height: h, work_date: f.date.value || p.work_date, note: f.note.value.trim() || null }));
+      await loadPrints(); toast('Сохранено', 'ok'); history.back();
+    } catch (err) { toast('Не сохранилось: ' + err.message, 'error'); }
+  };
+  $('#delP').onclick = async () => {
+    if (!confirm(`Удалить строку № ${p.order_no || '—'} (${fmtM2(p.area)} м²)?`)) return;
+    try { await withTimeout(db.deletePrint(p.id)); await loadPrints(); toast('Удалено', 'ok'); history.back(); }
+    catch (err) { toast('Не удалось удалить: ' + err.message, 'error'); }
+  };
 }
 
 // ============================================================ экран: настройки
@@ -849,6 +1101,7 @@ function viewSettings() {
       <p class="muted small">Общие для обоих. Можно оставить пустыми — тогда считаются только м². Новая цена применяется к новым заказам.</p>
       <label>🎨 Фреска<input name="pf" inputmode="decimal" value="${s.price_fresco ?? ''}" placeholder="не задана"></label>
       <label>✋ Ручная работа<input name="ph" inputmode="decimal" value="${s.price_handmade ?? ''}" placeholder="не задана"></label>
+      <label>🖨 Печать<input name="pp" inputmode="decimal" value="${s.price_print ?? ''}" placeholder="не задана"></label>
       <button class="btn primary big" type="submit">Сохранить цены</button>
     </form>
     <form class="card" id="nameForm">
@@ -873,7 +1126,11 @@ function viewSettings() {
         <button type="button" data-v="0.5" class="${M.getShare() === 0.5 ? 'on' : ''}">Пополам</button>
         <button type="button" data-v="1" class="${M.getShare() === 1 ? 'on' : ''}">Целиком</button>
       </div>
-      <p class="muted small">Цель и доля хранятся на этом телефоне — у каждого свои.</p>
+      <label>Выходные</label>
+      <div class="days" id="daysOff">
+        ${[[1, 'Пн'], [2, 'Вт'], [3, 'Ср'], [4, 'Чт'], [5, 'Пт'], [6, 'Сб'], [0, 'Вс']].map(([n, t]) => `<button type="button" data-d="${n}" class="${M.getDaysOff().includes(n) ? 'on' : ''}">${t}</button>`).join('')}
+      </div>
+      <p class="muted small">План на день считается только по рабочим дням. Цель, доля и выходные хранятся на этом телефоне — у каждого свои.</p>
       <button class="btn primary big" type="submit">Сохранить</button>
     </form>` : ''}
     <div class="card">
@@ -903,20 +1160,22 @@ function viewSettings() {
   });
   if ($('#motForm')) {
     $$('#shareSeg button').forEach((b) => b.onclick = () => { $$('#shareSeg button').forEach((x) => x.classList.toggle('on', x === b)); M.haptic(8); });
+    $$('#daysOff button').forEach((b) => b.onclick = () => { b.classList.toggle('on'); M.haptic(8); });
     $('#motForm').onsubmit = (e) => {
       e.preventDefault();
       M.setGoal(Number(String(e.target.g.value).replace(/\D/g, '')) || 0);
       M.setShare(Number($('#shareSeg .on').dataset.v));
+      M.setDaysOff($$('#daysOff .on').map((b) => Number(b.dataset.d)));
       toast('Сохранено', 'ok');
     };
   }
   $('#prices').onsubmit = async (e) => {
     e.preventDefault();
-    const pf = priceNum(e.target.pf.value), ph = priceNum(e.target.ph.value);
-    if ((e.target.pf.value.trim() && pf == null) || (e.target.ph.value.trim() && ph == null)) { toast('Цена должна быть числом', 'error'); return; }
+    const pf = priceNum(e.target.pf.value), ph = priceNum(e.target.ph.value), pp = priceNum(e.target.pp.value);
+    if ((e.target.pf.value.trim() && pf == null) || (e.target.ph.value.trim() && ph == null) || (e.target.pp.value.trim() && pp == null)) { toast('Цена должна быть числом', 'error'); return; }
     try {
-      await withTimeout(db.saveSettings({ price_fresco: pf, price_handmade: ph }));
-      state.settings = { ...state.settings, price_fresco: pf, price_handmade: ph }; cacheSet('settings', state.settings);
+      await withTimeout(db.saveSettings({ price_fresco: pf, price_handmade: ph, price_print: pp }));
+      state.settings = { ...state.settings, price_fresco: pf, price_handmade: ph, price_print: pp }; cacheSet('settings', state.settings);
       toast('Цены сохранены', 'ok');
     } catch (err) { toast('Не сохранилось: ' + err.message, 'error'); }
   };
@@ -987,6 +1246,7 @@ function initGestures() {
 async function start() {
   $('#camInput').onchange = (e) => onFiles(e.target.files);
   $('#galInput').onchange = (e) => onFiles(e.target.files);
+  $('#sheetInput').onchange = (e) => { if (e.target.files[0]) onSheet(e.target.files[0]); };
   $('#modal').onclick = () => { $('#modal').hidden = true; $('#modalImg').src = ''; };
   window.addEventListener('hashchange', route);
   initGestures();

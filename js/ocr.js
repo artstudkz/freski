@@ -1,5 +1,5 @@
 // Распознавание макета в браузере: предобработка фото + Tesseract.js (rus+eng), два прохода.
-import { pickWidths, pickHeight, parseInfo, mergeInfo, detectHandmade, calcArea, findDims } from './parse.js';
+import { pickWidths, pickHeight, parseInfo, mergeInfo, detectHandmade, calcArea, findDims, parseSheetRows, normalizeSheetRows } from './parse.js';
 
 let workerPromise = null;
 let progressCb = null;
@@ -274,4 +274,76 @@ function cropCanvas(src, box) {
   const c = makeCanvas(w, h);
   c.getContext('2d').drawImage(src, x0, y0, w, h, 0, 0, w, h);
   return c;
+}
+
+/**
+ * Подготовка скрина таблицы: увеличение, текст — чёрным, фон ячеек и линии сетки — убрать.
+ * Порог по локальной яркости (цветные заливки Excel не мешают), длинные линии стираются.
+ */
+export function cleanSheet(img, scale = null) {
+  const w0 = img.width || img.naturalWidth, h0 = img.height || img.naturalHeight;
+  const S = scale || Math.min(3, Math.max(1, 3300 / w0));
+  const W = Math.round(w0 * S), H = Math.round(h0 * S);
+  const c = makeCanvas(W, H);
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
+  x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
+  x.drawImage(img, 0, 0, W, H);
+  const id = x.getImageData(0, 0, W, H), d = id.data, n = W * H;
+  const g = new Float32Array(n);
+  for (let i = 0, p = 0; i < n; i++, p += 4) g[i] = Math.min(d[p], d[p + 1], d[p + 2]) * 0.5 + (0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2]) * 0.5;
+  const I = new Float64Array((W + 1) * (H + 1));
+  for (let y = 0; y < H; y++) { let s = 0; for (let xx = 0; xx < W; xx++) { s += g[y * W + xx]; I[(y + 1) * (W + 1) + xx + 1] = I[y * (W + 1) + xx + 1] + s; } }
+  const r = Math.round(12 * S), m = new Uint8Array(n);
+  for (let y = 0; y < H; y++) {
+    const y0 = Math.max(0, y - r), y1 = Math.min(H, y + r + 1);
+    for (let xx = 0; xx < W; xx++) {
+      const x0 = Math.max(0, xx - r), x1 = Math.min(W, xx + r + 1);
+      const mean = (I[y1 * (W + 1) + x1] - I[y0 * (W + 1) + x1] - I[y1 * (W + 1) + x0] + I[y0 * (W + 1) + x0]) / ((x1 - x0) * (y1 - y0));
+      m[y * W + xx] = g[y * W + xx] < mean - 22 ? 1 : 0;
+    }
+  }
+  // линии сетки: длинные горизонтальные и вертикальные отрезки
+  const L = Math.round(25 * S);
+  for (let y = 0; y < H; y++) { let run = 0; for (let xx = 0; xx <= W; xx++) { if (xx < W && m[y * W + xx]) run++; else { if (run > L) for (let k = xx - run; k < xx; k++) m[y * W + k] = 2; run = 0; } } }
+  for (let xx = 0; xx < W; xx++) { let run = 0; for (let y = 0; y <= H; y++) { if (y < H && m[y * W + xx]) run++; else { if (run > L) for (let k = y - run; k < y; k++) m[k * W + xx] = 2; run = 0; } } }
+  for (let i = 0, p = 0; i < n; i++, p += 4) { const v = m[i] === 1 ? 0 : 255; d[p] = d[p + 1] = d[p + 2] = v; d[p + 3] = 255; }
+  x.putImageData(id, 0, 0);
+  return c;
+}
+
+/**
+ * Распознать скрин таблицы печати (Excel).
+ * Несколько проходов в разных масштабах; для каждой строки берём надёжное прочтение
+ * (ширина × высота совпала с площадью из таблицы).
+ */
+export async function recognizeSheet(file, onStep = () => {}) {
+  onStep('Загружаю распознаватель…', 0.05);
+  const worker = await getWorker();
+  const img = await loadImage(file);
+  const w0 = img.width || img.naturalWidth;
+  const base = Math.min(3, Math.max(1, 3300 / w0));
+  const scales = [base, base * 0.85, base * 1.15, base * 0.7];
+  await worker.setParameters({ tessedit_pageseg_mode: '6', preserve_interword_spaces: '1', user_defined_dpi: '300' });
+  let merged = [];
+  for (let k = 0; k < scales.length; k++) {
+    onStep(k ? 'Перепроверяю строки…' : 'Распознаю таблицу…', 0.15 + 0.8 * k / scales.length);
+    const S = scales[k];
+    const { data } = await worker.recognize(cleanSheet(img, S), {}, { blocks: true, text: true });
+    const rows = parseSheetRows(flattenLines(data).flatMap((l) => l.words)).map((r) => ({ ...r, cy: r.cy / S }));
+    // высота строки исходного скрина — по расстоянию между строками первого прохода
+    const gaps = merged.length > 1 ? merged.slice(1).map((r, i) => r.cy - merged[i].cy).sort((x, y) => x - y) : rows.slice(1).map((r, i) => r.cy - rows[i].cy).sort((x, y) => x - y);
+    const rowH = gaps.length ? gaps[gaps.length >> 1] : 22;
+    for (const r of rows) {
+      const m = merged.find((x) => Math.abs(x.cy - r.cy) < Math.max(8, rowH * 0.45));
+      if (!m) merged.push(r);
+      else if ((!m.sure && r.sure) || (!m.ok && r.ok)) Object.assign(m, r);
+      else if (m.sure && r.sure) { if (!m.orderNo && r.orderNo) m.orderNo = r.orderNo; if (!m.note && r.note) m.note = r.note; }
+    }
+    merged.sort((a, b) => a.cy - b.cy);
+    if (k >= 1 && merged.length && merged.every((r) => r.sure && r.orderNo)) break;
+  }
+  if (img.close) img.close();
+  onStep('Готово', 1);
+  return normalizeSheetRows(merged);
 }

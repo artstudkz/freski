@@ -273,3 +273,112 @@ export function calcArea(widths, height) {
 export function sumAreas(list) {
   return Math.round(list.reduce((s, a) => s + Math.round((Number(a) || 0) * 100), 0)) / 100;
 }
+
+// ============================================================ таблица печати (скрин из Excel)
+// Строка: № заказа · клиент · фактура · ширина м · высота м · … · дата · площадь м² · (примечание)
+
+/** Десятичное число из слова таблицы: «4,4», «2,62», «3», «13,20». */
+export function sheetNumber(word) {
+  const w = sheetDigits(word);
+  if (!w || !/^\d{1,3}([.,]\d{1,3})?$/.test(w)) return null;
+  return Number(w.replace(',', '.'));
+}
+function sheetDigits(word) {
+  if (!word) return '';
+  return word.replace(/[|[\]()]/g, '').replace(/[оОoO]/g, '0').replace(/^[^\d]+/, '').replace(/[^\d]+$/, '');
+}
+const DATE_RE = /(\d{1,2})[.,/](\d{1,2})[.,/](20\d{2})|^\D*(\d{2})(\d{2})(20\d{2})\D*$/;
+
+/** Площадь печати, м² — ширина × высота (в метрах), до 2 знаков. */
+export function printArea(w, h) {
+  const v = Number(w) * Number(h);
+  return v > 0 ? Math.round(v * 100 + 1e-9) / 100 : 0;
+}
+
+/** Варианты прочтения числа: «29» → 2,9; «453» → 4,53; «4,453» → 4,53 / 4,45 / 4,43. */
+function numVariants(raw) {
+  const w = sheetDigits(raw);
+  const out = [];
+  const v = sheetNumber(raw);
+  if (v != null) out.push(v);
+  if (/^\d{2,3}$/.test(w)) out.push(Number(w[0] + '.' + w.slice(1)));
+  const m = w.match(/^(\d{1,2})[.,](\d{3})$/);
+  if (m) for (let i = 0; i < 3; i++) out.push(Number(m[1] + '.' + (m[2].slice(0, i) + m[2].slice(i + 1))));
+  return [...new Set(out)].filter((x) => x > 0 && x <= 30);
+}
+
+/**
+ * Разбор строк таблицы. words — слова Tesseract с bbox.
+ * Возвращает [{ orderNo, client, texture, width, height, area, date, note, ok, sure, cy }].
+ * sure — площадь из таблицы совпала с шириной × высотой (строка прочитана надёжно).
+ */
+export function parseSheetRows(words) {
+  const ws = words.filter((w) => w.text && w.text.trim()).map((w) => ({ ...w, cy: (w.bbox.y0 + w.bbox.y1) / 2, h: w.bbox.y1 - w.bbox.y0 }));
+  ws.sort((a, b) => a.cy - b.cy);
+  const rows = [];
+  for (const w of ws) {
+    const r = rows[rows.length - 1];
+    if (r && Math.abs(w.cy - r.cy) < Math.max(6, r.h * 0.6)) { r.words.push(w); r.cy = (r.cy * (r.words.length - 1) + w.cy) / r.words.length; }
+    else rows.push({ cy: w.cy, h: w.h, words: [w] });
+  }
+  const out = [];
+  for (const r of rows) {
+    const t = r.words.sort((a, b) => a.bbox.x0 - b.bbox.x0).map((w) => w.text.trim());
+    const di = t.findIndex((x) => DATE_RE.test(x));
+    if (di < 0) continue;
+    const dm = t[di].match(DATE_RE);
+    const [dd, mm, yy] = dm[1] ? [dm[1], dm[2], dm[3]] : [dm[4], dm[5], dm[6]];
+    const date = `${yy}-${mm.padStart(2, '0')}-${dd.padStart(2, '0')}`;
+    const oi = t.findIndex((x, i) => i < di && /^\d{3,5}$/.test(x.replace(/[^\d]/g, '')) && x.replace(/[^\d]/g, '').length === x.replace(/[|.,©®]/g, '').length);
+    const orderNo = oi >= 0 ? t[oi].replace(/[^\d]/g, '') : null;
+    // первое число-размер после номера; слова перед ним: последнее — фактура, остальные — клиент
+    const from = oi >= 0 ? oi + 1 : 0;
+    let ni = di;
+    for (let i = from; i < di; i++) { const n = sheetNumber(t[i]); if (n != null && n > 0 && n <= 30 * 1000) { ni = i; break; } }
+    const wordsBefore = t.slice(from, ni).map((x) => x.replace(/[^A-Za-zА-Яа-яЁё-]/g, '').replace(/^-+|-+$/g, '')).filter((x) => x.length >= 2);
+    const texture = wordsBefore.length >= 2 ? wordsBefore[wordsBefore.length - 1] : null;
+    const client = (wordsBefore.length >= 2 ? wordsBefore.slice(0, -1) : wordsBefore).join(' ') || null;
+    // сырые слова размеров (без «0,00»)
+    const raws = [];
+    for (let i = ni; i < di && raws.length < 2; i++) {
+      const vs = numVariants(t[i]);
+      if (vs.length) raws.push(t[i]);
+    }
+    // площадь — первое число после даты
+    let tableArea = null, ai = -1;
+    for (let i = di + 1; i < t.length; i++) {
+      const dg = sheetDigits(t[i]);
+      let n = sheetNumber(t[i]);
+      if (n == null && /^\d{3,4}$/.test(dg)) n = Number(dg.slice(0, -2) + '.' + dg.slice(-2)); // «579» → 5,79
+      if (n != null) { tableArea = n; ai = i; break; }
+    }
+    const note = ai >= 0 ? t.slice(ai + 1).map((x) => x.replace(/[^A-Za-zА-Яа-яЁё\s-]/g, '')).filter((x) => /[А-Яа-яЁё]{2}/.test(x)).join(' ') || null : null;
+    // подбор ширины и высоты: прочтение, при котором ширина × высота = площадь из таблицы
+    let width = null, height = null, sure = false;
+    if (raws.length === 2) {
+      const A = numVariants(raws[0]), B = numVariants(raws[1]);
+      width = A[0]; height = B[0];
+      if (tableArea != null) {
+        outer: for (const a of A) for (const b of B) if (Math.abs(printArea(a, b) - tableArea) <= 0.011) { width = a; height = b; sure = true; break outer; }
+      }
+    }
+    const area = width && height ? printArea(width, height) : null;
+    out.push({ orderNo, client, texture, width, height, area, date, note, sure, ok: !!(orderNo && width && height && area), cy: r.cy });
+  }
+  return out;
+}
+
+/** Одинаковые клиент и фактура в пределах заказа — самый частый вариант (правит ошибки распознавания). */
+export function normalizeSheetRows(out) {
+  const byOrder = new Map();
+  for (const r of out) if (r.orderNo) (byOrder.get(r.orderNo) || byOrder.set(r.orderNo, []).get(r.orderNo)).push(r);
+  const top = (arr) => { const m = new Map(); for (const v of arr) if (v) m.set(v, (m.get(v) || 0) + 1); return [...m].sort((a, b) => b[1] - a[1])[0]?.[0] || null; };
+  for (const list of byOrder.values()) {
+    const tx = top(list.map((r) => (r.texture && /^[А-Яа-яЁё-]+$/.test(r.texture) ? r.texture.toUpperCase() : null))) || top(list.map((r) => r.texture));
+    const cl = top(list.map((r) => (r.client && /^[А-Яа-яЁё\s-]+$/.test(r.client) ? r.client : null))) || top(list.map((r) => r.client));
+    for (const r of list) { if (tx) r.texture = tx; if (cl) r.client = cl; }
+  }
+  for (const r of out) if (r.client) r.client = r.client.replace(/([a-zа-яё])([A-ZА-ЯЁ])/g, '$1 $2'); // «DreamHouse» → «Dream House»
+  for (const r of out) if (r.texture && /^[А-ЯЁ-]+$/i.test(r.texture)) r.texture = r.texture[0].toUpperCase() + r.texture.slice(1).toLowerCase();
+  return out;
+}

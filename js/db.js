@@ -1,6 +1,6 @@
 // Работа с данными: Supabase (боевой режим) или localStorage (демо-режим для пробы без сервера).
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
-import { calcArea } from './parse.js';
+import { calcArea, printArea } from './parse.js';
 
 export const isConfigured = /^https:\/\/.+\.supabase\.co\/?$/.test(SUPABASE_URL) && !/ВАШ/.test(SUPABASE_ANON_KEY);
 
@@ -103,6 +103,17 @@ class SupabaseBackend {
     must(await this.sb.from('settings').update({ ...patch, updated_at: new Date().toISOString(), updated_by: u.id }).eq('id', 1));
   }
   async stats(from, to) { return must(await this.sb.rpc('stats', { p_from: from, p_to: to })); }
+
+  // ---------- печать (видна только тому, кто печатал)
+  async listPrints() {
+    return must(await this.sb.from('prints').select('*').order('work_date', { ascending: false }).order('created_at', { ascending: true }));
+  }
+  async addPrints(rows) {
+    const u = await this.currentUser();
+    return must(await this.sb.from('prints').insert(rows.map((r) => ({ ...r, owner_id: u.id }))).select());
+  }
+  async updatePrint(id, patch) { must(await this.sb.from('prints').update(patch).eq('id', id)); }
+  async deletePrint(id) { must(await this.sb.from('prints').delete().eq('id', id)); }
 }
 
 function must({ data, error }) {
@@ -124,7 +135,7 @@ class DemoBackend {
       user: null,
       profiles: [{ id: ME.id, display_name: 'Я' }, { id: FRIEND.id, display_name: 'Друг' }],
       settings: { id: 1, price_fresco: null, price_handmade: null },
-      orders: [], layouts: [], photos: {},
+      orders: [], layouts: [], photos: {}, prints: [],
     };
   }
   save(db) { localStorage.setItem(DEMO_KEY, JSON.stringify(db)); }
@@ -177,6 +188,22 @@ class DemoBackend {
   async photoUrl() { return null; }
   async cleanupPhotos() { return 0; }
   async getSettings() { return this.load().settings; }
+  async listPrints() {
+    const db = this.load();
+    return (db.prints || []).filter((p) => p.owner_id === db.user.id)
+      .sort((a, b) => b.work_date.localeCompare(a.work_date) || a.created_at.localeCompare(b.created_at));
+  }
+  async addPrints(rows) {
+    const db = this.load(); db.prints = db.prints || [];
+    const now = new Date().toISOString();
+    const added = rows.map((r) => ({ ...r, id: crypto.randomUUID(), owner_id: db.user.id, created_at: now, area: printArea(r.width, r.height) }));
+    db.prints.push(...added); this.save(db); return added;
+  }
+  async updatePrint(id, patch) {
+    const db = this.load(); const p = db.prints.find((x) => x.id === id);
+    Object.assign(p, patch); p.area = printArea(p.width, p.height); this.save(db);
+  }
+  async deletePrint(id) { const db = this.load(); db.prints = db.prints.filter((p) => p.id !== id); this.save(db); }
   async saveSettings(patch) { const db = this.load(); Object.assign(db.settings, patch); this.save(db); }
   async stats(from, to) {
     // та же логика, что и SQL-функция stats() — по ВСЕМ заказам

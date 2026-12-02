@@ -25,7 +25,7 @@ export function layoutMoney(o, l) {
 function iso(d) { const z = new Date(d.getTime() - d.getTimezoneOffset() * 60000); return z.toISOString().slice(0, 10); }
 
 /** Все показатели для главного экрана. День работы — дата заказа (как в «Статистике»). */
-export function computeDashboard(orders, myId, now = new Date()) {
+export function computeDashboard(orders, myId, prints = [], now = new Date()) {
   const share = getShare();
   const goal = getGoal();
   const todayS = iso(now);
@@ -49,19 +49,43 @@ export function computeDashboard(orders, myId, now = new Date()) {
       layoutsN++; layoutsMoney += mine; areaSum += Number(l.area) * f;
     }
   }
+  // печать — только своя (её видит только тот, кто печатал)
+  let monthPrint = 0;
+  for (const p of prints || []) {
+    if (p.owner_id && p.owner_id !== myId) continue;
+    daysWithWork.add(p.work_date);
+    if (p.price == null) continue;
+    priced = true;
+    const m = Number(p.area) * Number(p.price);
+    byDay.set(p.work_date, (byDay.get(p.work_date) || 0) + m);
+    byMonth.set(p.work_date.slice(0, 7), (byMonth.get(p.work_date.slice(0, 7)) || 0) + m);
+    if (p.work_date.slice(0, 7) === monthKey) monthPrint += m;
+  }
   const month = byMonth.get(monthKey) || 0;
   const today = byDay.get(todayS) || 0;
   const dim = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
   const dom = now.getDate();
-  const daysLeft = dim - dom + 1; // включая сегодня
-  // план на сегодня: сколько нужно в день до конца месяца, считая от вчерашнего итога
+  // рабочие дни месяца: всего, прошло (включая сегодня), осталось (включая сегодня)
+  const off = getDaysOff();
+  let workTotal = 0, workPassed = 0, workLeft = 0;
+  for (let i = 1; i <= dim; i++) {
+    if (!isWorkday(new Date(now.getFullYear(), now.getMonth(), i), off)) continue;
+    workTotal++; if (i <= dom) workPassed++; if (i >= dom) workLeft++;
+  }
+  const dayOff = !isWorkday(now, off);
+  // план на сегодня: сколько нужно в рабочий день до конца месяца, считая от вчерашнего итога
   const beforeToday = month - today;
-  const todayTarget = goal ? Math.max(0, (goal - beforeToday) / daysLeft) : null;
+  const todayTarget = goal && !dayOff ? Math.max(0, (goal - beforeToday) / Math.max(1, workLeft)) : (goal ? 0 : null);
+  const daysLeft = workLeft;
   const left = goal ? Math.max(0, goal - month) : null;
   const avgLayout = layoutsN ? layoutsMoney / layoutsN : null;
   const pricePerM2 = areaSum ? layoutsMoney / areaSum : null;
-  // прогноз в текущем темпе (по прошедшим дням месяца, включая сегодня)
-  const forecast = month > 0 ? month / dom * dim : 0;
+  // прогноз в текущем темпе — по рабочим дням (сегодняшний ещё идёт, поэтому считаем его, только если что-то уже сделано)
+  const passed = Math.max(1, workPassed - (dayOff || today > 0 ? 0 : 1));
+  const forecast = month > 0 ? month / passed * workTotal : 0;
+  const todayLeft = todayTarget ? Math.max(0, todayTarget - today) : 0;
+  const todayLayouts = todayLeft && avgLayout ? Math.ceil(todayLeft / avgLayout) : 0;
+  const todayM2 = todayLeft && pricePerM2 ? todayLeft / pricePerM2 : 0;
   // серия: дни подряд с макетами, до сегодня (или до вчера, если сегодня ещё пусто)
   let streak = 0;
   const cur = new Date(now);
@@ -74,6 +98,7 @@ export function computeDashboard(orders, myId, now = new Date()) {
   return {
     goal, share, priced, month, today, todayTarget, left, daysLeft, dim, dom,
     avgLayout, pricePerM2, forecast, streak, todayHasWork: daysWithWork.has(todayS),
+    dayOff, workLeft, todayLeft, todayLayouts, todayM2, monthPrint,
     bestDay, bestMonth, monthKey, todayS,
   };
 }
@@ -146,13 +171,33 @@ export function confetti() {
   requestAnimationFrame(tick);
 }
 
-// ---------- всплывающее «+12 600 ₸» после сохранения макета
+// ---------- «+12 600 ₸» после сохранения: плашка сверху, как уведомление на iPhone
+let gainEl = null;
 export function showGain(money, lines = [], fmtMoney) {
-  const el = document.createElement('div');
+  if (gainEl) gainEl.remove();
+  const el = gainEl = document.createElement('div');
   el.className = 'gain';
-  el.innerHTML = `<div class="gain-sum">+${fmtMoney(money)}</div>${lines.map((t) => `<div class="gain-line">${t}</div>`).join('')}`;
+  el.innerHTML = `<div class="gain-ic">₸</div><div class="gain-txt"><div class="gain-sum">+${fmtMoney(0)}</div>${lines.length ? `<div class="gain-line">${lines.join(' · ')}</div>` : ''}</div>`;
   document.body.append(el);
-  requestAnimationFrame(() => el.classList.add('show'));
-  setTimeout(() => { el.classList.remove('show'); el.classList.add('hide'); setTimeout(() => el.remove(), 500); }, 2600);
-  el.onclick = () => el.remove();
+  const sum = el.querySelector('.gain-sum');
+  // число набегает, пока плашка выезжает
+  const t0 = performance.now(), ms = 700;
+  const step = (t) => {
+    const k = Math.min(1, (t - t0) / ms), e = 1 - Math.pow(1 - k, 3);
+    sum.textContent = '+' + fmtMoney(money * e);
+    if (k < 1 && el.isConnected) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+  const close = () => { if (!el.isConnected || el.classList.contains('out')) return; el.classList.add('out'); setTimeout(() => el.remove(), 350); };
+  el.onclick = close;
+  setTimeout(close, lines.length ? 3200 : 2400);
 }
+
+// ---------- рабочие дни (выходные — на этом телефоне; по умолчанию понедельник и вторник)
+export function getDaysOff() {
+  const v = localStorage.getItem('fm2_off');
+  if (v == null) return [1, 2];
+  return v ? v.split(',').map(Number) : [];
+}
+export function setDaysOff(arr) { localStorage.setItem('fm2_off', arr.join(',')); }
+export const isWorkday = (d, off = getDaysOff()) => !off.includes(d.getDay());
