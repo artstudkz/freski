@@ -15,7 +15,7 @@
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="themes.css">
   <script>
-    window.APP_VERSION = '1.1.0';
+    window.APP_VERSION = '1.1.1';
     window.THEME_COLORS = { base: '#7a2b2b', studio: '#f6f1ea', night: '#111214' };
     window.applyTheme = function (t) {
       if (!window.THEME_COLORS[t]) t = 'base';
@@ -46,8 +46,29 @@
   <div id="toasts"></div>
   <script>
     if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW', e)));
+      // при появлении новой версии — один раз перезагрузить страницу
+      var hadController = !!navigator.serviceWorker.controller, reloaded = false;
+      navigator.serviceWorker.addEventListener('controllerchange', function () {
+        if (hadController && !reloaded) { reloaded = true; location.reload(); }
+        hadController = true;
+      });
+      window.addEventListener('load', function () {
+        navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) {
+          window.swReg = reg;
+          // проверять обновление при каждом возврате в приложение (iPhone не перезапускает его сам)
+          document.addEventListener('visibilitychange', function () { if (!document.hidden) reg.update().catch(function () {}); });
+        }).catch(function (e) { console.warn('SW', e); });
+      });
     }
+    // кнопка «Обновить приложение»: сбросить кэш файлов и перезагрузить
+    window.forceUpdate = async function () {
+      try {
+        if (window.swReg) await window.swReg.update();
+        var keys = await caches.keys();
+        await Promise.all(keys.filter(function (k) { return k.indexOf('shell-') === 0; }).map(function (k) { return caches.delete(k); }));
+      } catch (e) {}
+      location.reload();
+    };
   </script>
 </body>
 </html>

@@ -732,7 +732,11 @@ function viewSettings() {
       <p class="muted">Вы вошли как <b>${esc(state.user.email)}</b>${db.demo ? ' (демо-режим)' : ''}</p>
       <button class="btn danger" id="logout">Выйти</button>
     </div>
-    <p class="muted small center">Фрески м² · версия ${window.APP_VERSION}</p>`;
+    <div class="card">
+      <h3>Обновление</h3>
+      <p class="muted small">Версия ${window.APP_VERSION}. Обычно обновляется само. Если новая версия не появилась — нажмите кнопку.</p>
+      <button class="btn" id="forceUpd">🔄 Обновить приложение</button>
+    </div>`;
   $$('.theme-opt').forEach((b) => b.onclick = () => {
     localStorage.setItem('fm2_theme', b.dataset.theme);
     window.applyTheme(b.dataset.theme);
@@ -757,6 +761,7 @@ function viewSettings() {
     const b = e.target; b.disabled = true; b.textContent = 'Загружаю…';
     try { await getWorker(); b.textContent = '✓ Готово — распознавание работает офлайн'; } catch (err) { b.disabled = false; b.textContent = '⬇️ Подготовить'; toast(err.message, 'error'); }
   };
+  $('#forceUpd').onclick = (e) => { e.target.disabled = true; e.target.textContent = 'Обновляю…'; window.forceUpdate(); };
   $('#logout').onclick = async () => {
     if (!confirm('Выйти из аккаунта?')) return;
     await db.signOut(); state.user = null;

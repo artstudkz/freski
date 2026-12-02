@@ -1,6 +1,6 @@
-// Service worker: приложение открывается без интернета.
+// Service worker: приложение открывается без интернета и само обновляется.
 // При изменении файлов приложения увеличьте VERSION — телефоны подхватят обновление.
-const VERSION = 'v1.1.0';
+const VERSION = 'v1.1.1';
 const SHELL = `shell-${VERSION}`;
 const OCR = 'ocr-v7'; // Tesseract и языковые данные — большие, меняются редко
 
@@ -12,7 +12,10 @@ const SHELL_FILES = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(SHELL).then((c) => c.addAll(SHELL_FILES)).then(() => self.skipWaiting()));
+  // cache: 'reload' — мимо HTTP-кэша браузера, чтобы не сохранить старые файлы
+  e.waitUntil(caches.open(SHELL)
+    .then((c) => c.addAll(SHELL_FILES.map((u) => new Request(u, { cache: 'reload' }))))
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -39,13 +42,13 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  // файлы приложения: сначала сеть (чтобы получать обновления), при слабом интернете — кэш
+  // файлы приложения: сначала сеть (с проверкой свежести), при слабом интернете — кэш
   e.respondWith((async () => {
     const cache = await caches.open(SHELL);
     const cached = await cache.match(req, { ignoreSearch: true }) || (req.mode === 'navigate' ? await cache.match('index.html') : null);
-    const net = fetch(req).then((res) => { if (res.ok) cache.put(req, res.clone()); return res; });
+    const net = fetch(req, { cache: 'no-cache' }).then((res) => { if (res.ok) cache.put(req, res.clone()); return res; });
     if (!cached) return net;
-    // ждём сеть не дольше 2.5 секунд, потом отдаём кэш
-    return Promise.race([net.catch(() => cached), new Promise((r) => setTimeout(() => r(cached), 2500))]);
+    // ждём сеть не дольше 4 секунд, потом отдаём кэш
+    return Promise.race([net.catch(() => cached), new Promise((r) => setTimeout(() => r(cached), 4000))]);
   })());
 });
