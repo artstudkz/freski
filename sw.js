@@ -1,6 +1,6 @@
 // Service worker: приложение открывается без интернета и само обновляется.
 // При изменении файлов приложения увеличьте VERSION — телефоны подхватят обновление.
-const VERSION = 'v1.6.0';
+const VERSION = 'v1.7.0';
 const SHELL = `shell-${VERSION}`;
 const OCR = 'ocr-v7'; // Tesseract и языковые данные — большие, меняются редко
 

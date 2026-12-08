@@ -113,6 +113,16 @@ class SupabaseBackend {
     return must(await this.sb.from('prints').insert(rows.map((r) => ({ ...r, owner_id: u.id }))).select());
   }
   async updatePrint(id, patch) { must(await this.sb.from('prints').update(patch).eq('id', id)); }
+
+  // ---------- новая цена для всех прошлых заказов (своих и общих) и своей печати
+  async repriceOrders(patch) {
+    const u = await this.currentUser();
+    must(await this.sb.from('orders').update({ ...patch, updated_at: new Date().toISOString() }).or(`owner_id.eq.${u.id},is_shared.is.true`));
+  }
+  async repricePrints(price) {
+    const u = await this.currentUser();
+    must(await this.sb.from('prints').update({ price }).eq('owner_id', u.id));
+  }
   async deletePrint(id) { must(await this.sb.from('prints').delete().eq('id', id)); }
 }
 
@@ -204,6 +214,8 @@ class DemoBackend {
     Object.assign(p, patch); p.area = printArea(p.width, p.height); this.save(db);
   }
   async deletePrint(id) { const db = this.load(); db.prints = db.prints.filter((p) => p.id !== id); this.save(db); }
+  async repriceOrders(patch) { const db = this.load(); this.visible(db).forEach((o) => Object.assign(o, patch)); this.save(db); }
+  async repricePrints(price) { const db = this.load(); (db.prints || []).filter((p) => p.owner_id === db.user.id).forEach((p) => { p.price = price; }); this.save(db); }
   async saveSettings(patch) { const db = this.load(); Object.assign(db.settings, patch); this.save(db); }
   async stats(from, to) {
     // та же логика, что и SQL-функция stats() — по ВСЕМ заказам

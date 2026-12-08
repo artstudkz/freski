@@ -75,6 +75,130 @@ export function preprocess(img, { target = 2400 } = {}) {
   return c;
 }
 
+/**
+ * Наклон фото (градусы): ищем угол, при котором строки текста ложатся ровнее всего
+ * (проекция тёмных штрихов на строки даёт самые резкие пики). Работает на уменьшенной копии.
+ */
+export function estimateSkew(src, maxDeg = 15) {
+  const s = Math.min(1, 900 / Math.max(src.width, src.height));
+  const W = Math.max(1, Math.round(src.width * s)), H = Math.max(1, Math.round(src.height * s));
+  const c = makeCanvas(W, H); const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(src, 0, 0, W, H);
+  const d = ctx.getImageData(0, 0, W, H).data;
+  const g = new Float32Array(W * H);
+  for (let i = 0, p = 0; i < g.length; i++, p += 4) g[i] = d[p];
+  // тёмные штрихи: заметно темнее локального среднего (большие тёмные области — рамка монитора — не попадают)
+  const integ = new Float64Array((W + 1) * (H + 1));
+  for (let y = 0; y < H; y++) { let row = 0; for (let x = 0; x < W; x++) { row += g[y * W + x]; integ[(y + 1) * (W + 1) + x + 1] = integ[y * (W + 1) + x + 1] + row; } }
+  const r = Math.max(6, Math.round(Math.max(W, H) / 60));
+  const xs = [], ys = [];
+  for (let y = 0; y < H; y += 1) {
+    const y0 = Math.max(0, y - r), y1 = Math.min(H, y + r + 1);
+    for (let x = 0; x < W; x += 1) {
+      const x0 = Math.max(0, x - r), x1 = Math.min(W, x + r + 1);
+      const mean = (integ[y1 * (W + 1) + x1] - integ[y0 * (W + 1) + x1] - integ[y1 * (W + 1) + x0] + integ[y0 * (W + 1) + x0]) / ((x1 - x0) * (y1 - y0));
+      if (mean > 90 && g[y * W + x] < mean * 0.72) { xs.push(x); ys.push(y); }
+    }
+  }
+  if (xs.length < 200) return 0;
+  const n = xs.length, cx = W / 2, cy = H / 2;
+  const R = Math.ceil(Math.hypot(W, H)) + 2;
+  const score = (deg) => {
+    const a = deg * Math.PI / 180, sn = Math.sin(a), cs = Math.cos(a);
+    const bins = new Float32Array(R * 2);
+    for (let i = 0; i < n; i++) bins[Math.round((ys[i] - cy) * cs - (xs[i] - cx) * sn) + R]++;
+    let sum = 0; for (let i = 1; i < bins.length; i++) { const dlt = bins[i] - bins[i - 1]; sum += dlt * dlt; }
+    return sum;
+  };
+  let best = 0, bestS = -1;
+  for (let a = -maxDeg; a <= maxDeg; a += 1) { const v = score(a); if (v > bestS) { bestS = v; best = a; } }
+  for (let a = best - 0.9; a <= best + 0.9; a += 0.25) { const v = score(a); if (v > bestS) { bestS = v; best = a; } }
+  // уверенность: пик должен заметно выделяться относительно ровного положения
+  return bestS > score(0) * 1.06 ? Math.round(best * 4) / 4 : 0;
+}
+
+/** Повернуть изображение на угол (градусы, по часовой — положительный), фон белый. */
+export function rotateDeg(src, deg) {
+  const a = deg * Math.PI / 180, sn = Math.abs(Math.sin(a)), cs = Math.abs(Math.cos(a));
+  const W = src.width * cs + src.height * sn, H = src.width * sn + src.height * cs;
+  const c = makeCanvas(W, H); const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+  ctx.imageSmoothingQuality = 'high';
+  ctx.translate(c.width / 2, c.height / 2); ctx.rotate(a);
+  ctx.drawImage(src, -src.width / 2, -src.height / 2);
+  return c;
+}
+
+/** Повышение резкости (нерезкая маска) — для смазанных фото. */
+export function sharpen(src, amount = 1.6) {
+  const W = src.width, H = src.height;
+  const ctx = src.getContext('2d', { willReadFrequently: true });
+  const id = ctx.getImageData(0, 0, W, H); const d = id.data;
+  const g = new Float32Array(W * H);
+  for (let i = 0, p = 0; i < g.length; i++, p += 4) g[i] = d[p];
+  const b = boxBlur(boxBlur(g, W, H, 2), W, H, 2);
+  const out = makeCanvas(W, H); const octx = out.getContext('2d');
+  const od = octx.createImageData(W, H);
+  for (let i = 0, p = 0; i < g.length; i++, p += 4) {
+    let v = g[i] + amount * (g[i] - b[i]);
+    v = v < 0 ? 0 : v > 255 ? 255 : v;
+    od.data[p] = od.data[p + 1] = od.data[p + 2] = v; od.data[p + 3] = 255;
+  }
+  octx.putImageData(od, 0, 0);
+  return out;
+}
+
+/** Голосование: самое частое значение; при равенстве — первое (или более длинное, если одно — «обрезок» другого). */
+function vote(list, numeric = false) {
+  const vals = list.filter((v) => v != null && v !== '');
+  if (!vals.length) return null;
+  const cnt = new Map();
+  for (const v of vals) cnt.set(v, (cnt.get(v) || 0) + 1);
+  const max = Math.max(...cnt.values());
+  const top = vals.filter((v) => cnt.get(v) === max);
+  if (max === 1 && numeric) {
+    // 800 и 2800: короткое — потерянная цифра длинного
+    const long = vals.find((a) => vals.some((b) => b !== a && String(a).length > String(b).length && String(a).endsWith(String(b))));
+    if (long != null) return long;
+  }
+  return top[0];
+}
+
+function scaleCanvas(src, k) {
+  if (Math.abs(k - 1) < 0.05) return src;
+  const c = makeCanvas(src.width * k, src.height * k); const ctx = c.getContext('2d');
+  ctx.imageSmoothingQuality = 'high'; ctx.drawImage(src, 0, 0, c.width, c.height);
+  return c;
+}
+
+/** Объединить два прочтения ряда ширин: недостающие подписи добавляются, «потерянные» цифры (250 → 2250) исправляются. */
+function mergeWidths(a, b, lh) {
+  if (!b) return a;
+  if (!a) return b;
+  const ox = (p, q) => Math.min(p.x1, q.x1) - Math.max(p.x0, q.x0) > 0;
+  const withMM = [...a.items, ...b.items].filter((d) => d.withMM);
+  const minX = withMM.length ? Math.min(...withMM.map((d) => d.bbox.x0)) - lh * 2 : -Infinity;
+  const maxX = withMM.length ? Math.max(...withMM.map((d) => d.bbox.x1)) + lh * 2 : Infinity;
+  const items = a.items.map((d) => ({ ...d }));
+  for (const d of b.items) {
+    const same = items.find((x) => ox(x.bbox, d.bbox));
+    if (same) {
+      const sv = String(same.value), dv = String(d.value);
+      if ((dv.length > sv.length && (dv.endsWith(sv) || dv.startsWith(sv))) || (!same.withMM && d.withMM)) Object.assign(same, d);
+      continue;
+    }
+    if (d.withMM || (d.bbox.x0 >= minX && d.bbox.x1 <= maxX)) items.push(d);
+  }
+  items.sort((p, q) => p.bbox.x0 - q.bbox.x0);
+  const rowBox = { ...a.rowBox, x0: Math.min(...items.map((d) => d.bbox.x0)), x1: Math.max(...items.map((d) => d.bbox.x1)) };
+  return { widths: items.map((d) => d.value), rowBox, items };
+}
+
+function mapLines(lines, k, dx, dy) {
+  const m = (b) => b && { x0: b.x0 / k + dx, x1: b.x1 / k + dx, y0: b.y0 / k + dy, y1: b.y1 / k + dy };
+  return lines.map((l) => ({ ...l, bbox: m(l.bbox), words: l.words.map((w) => ({ ...w, bbox: m(w.bbox) })) }));
+}
+
 /** Адаптивная бинаризация (запасной вариант для бликов/неравномерного света). */
 export function adaptiveBinarize(src) {
   const W = src.width, H = src.height;
@@ -185,8 +309,11 @@ export async function recognizeLayout(file, onStep = () => {}, { debug = false }
   await getWorker();
   onStep('Улучшение фото…', 0.15);
   const img = await loadImage(file);
-  const pre = preprocess(img);
+  let pre = preprocess(img);
   if (img.close) img.close();
+  // выпрямить наклонённое фото (телефон редко держат ровно)
+  const skew = estimateSkew(pre);
+  if (Math.abs(skew) >= 0.75) pre = rotateDeg(pre, -skew);
 
   // Проход 1: горизонтальный текст (ширины + поля справа)
   onStep('Распознаю текст…', 0.2);
@@ -207,6 +334,32 @@ export async function recognizeLayout(file, onStep = () => {}, { debug = false }
     info = mergeInfo(info, parseInfo(lb));
     lines1 = lines1.concat(lb);
   }
+  // всё ещё нет — фото смазано: усиливаем резкость
+  if (!w) {
+    onStep('Фото нечёткое — усиливаю резкость…', 0.48);
+    const sh = adaptiveBinarize(sharpen(pre));
+    const ls = await ocr(sh, 11);
+    const ws = pickWidths(ls);
+    if (ws) { w = ws; bin = sh; usedBinary = true; }
+    info = mergeInfo(info, parseInfo(ls));
+    lines1 = lines1.concat(ls);
+  }
+
+  // ряд подписей ширин отдельно и крупнее: находит пропущенные полотна и потерянные цифры
+  if (w) {
+    onStep('Проверяю ширины…', 0.5);
+    const lh = Math.max(8, w.rowBox.y1 - w.rowBox.y0);
+    const src0 = usedBinary ? bin : pre;
+    const strip = { x0: 0, x1: src0.width, y0: Math.max(0, w.rowBox.y0 - lh), y1: Math.min(src0.height, w.rowBox.y1 + lh) };
+    const k = Math.min(3, Math.max(1, 64 / lh));
+    const crop = scaleCanvas(cropCanvas(src0, strip), k);
+    const ls = mapLines(await ocr(crop, 11), k, strip.x0, strip.y0);
+    w = mergeWidths(w, pickWidths(ls), lh);
+    if (w.items.length < 2 || w.widths.some((x) => x < 300)) {
+      const lb = mapLines(await ocr(adaptiveBinarize(crop), 11), k, strip.x0, strip.y0);
+      w = mergeWidths(w, pickWidths(lb), lh);
+    }
+  }
 
   // Отдельный проход по колонке с текстом справа (чище, чем разреженный поиск по всему фото)
   if (w) {
@@ -214,13 +367,23 @@ export async function recognizeLayout(file, onStep = () => {}, { debug = false }
     const box = { x0: w.rowBox.x1 + 4, x1: pre.width, y0: Math.max(0, w.rowBox.y0 - (w.rowBox.y1 - w.rowBox.y0)), y1: pre.height };
     if (pre.width - box.x0 > 100) {
       const crop = cropCanvas(pre, box);
+      const fullNo = info.orderNo;
       const li = await ocr(crop, 4);
-      info = mergeInfo(parseInfo(li), info);
-      if (!info.orderNo || !info.texture || !info.city) {
-        const lib = await ocr(adaptiveBinarize(crop), 4);
-        info = mergeInfo(info, parseInfo(lib));
-        if (debug) lines1 = lines1.concat(lib);
+      const pi = parseInfo(li);
+      info = mergeInfo(pi, info);
+      // № заказа читаем дважды (обычный и контрастный вариант) и сверяем — так меньше перепутанных цифр
+      const lib = await ocr(adaptiveBinarize(crop), 4);
+      const pb = parseInfo(lib);
+      info = mergeInfo(info, pb);
+      const votes = [pi.orderNo, pb.orderNo, fullNo];
+      if (!(pi.orderNo && (pi.orderNo === pb.orderNo || pi.orderNo === fullNo)) && !(pb.orderNo && pb.orderNo === fullNo)) {
+        const ls = await ocr(adaptiveBinarize(sharpen(crop)), 4);
+        const psh = parseInfo(ls);
+        votes.push(psh.orderNo);
+        info = mergeInfo(info, psh);
       }
+      info.orderNo = vote(votes) ?? info.orderNo;
+      if (debug) lines1 = lines1.concat(lib);
       if (debug) lines1 = lines1.concat([{ text: '---- crop ----' }], li);
     }
   }
@@ -237,8 +400,17 @@ export async function recognizeLayout(file, onStep = () => {}, { debug = false }
     const first = w.items[0].bbox;
     const box = { x0: 0, x1: first.x0 + lh * 0.6, y0: w.rowBox.y0, y1: src.height };
     if (box.x1 - box.x0 > lh) {
-      lines2 = await ocr(cropRotateCW(src, box), 11);
+      const rc = cropRotateCW(src, box);
+      lines2 = await ocr(rc, 11);
       height = pickHeight(lines2, exclude);
+      if (height != null) {
+        // сверка вторым прочтением; если не совпало — третье решает
+        const hb = pickHeight(await ocr(adaptiveBinarize(rc), 11), exclude);
+        if (hb !== height) {
+          const hs = pickHeight(await ocr(adaptiveBinarize(sharpen(rc)), 11), exclude);
+          height = vote([height, hb, hs], true) ?? height;
+        }
+      }
     }
   }
   if (height == null) {
@@ -262,7 +434,7 @@ export async function recognizeLayout(file, onStep = () => {}, { debug = false }
     texture: info.texture, room: info.room,
     widths, height, handmade,
     area: calcArea(widths, height),
-    ms: Math.round(performance.now() - t0),
+    ms: Math.round(performance.now() - t0), skew,
   };
   if (debug) result.debug = { lines1: lines1.map((l) => l.text), lines2: lines2.map((l) => l.text), dims2: findDims(lines2, { allowBare: true }).map((d) => d.value) };
   return result;

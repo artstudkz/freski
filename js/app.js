@@ -213,6 +213,14 @@ async function refreshMeta() {
 }
 
 // ============================================================ съёмка
+/** Добавить макет без фото — все поля вручную. */
+function startManual(presetOrderNo = null) {
+  state.presetOrderNo = presetOrderNo;
+  state.queue = [{ manual: true, result: { widths: [], height: null }, promise: Promise.resolve() }];
+  state.queueIndex = 0;
+  if (location.hash === '#/review') route(); else location.hash = '#/review';
+}
+
 function pickPhotos(kind, presetOrderNo = null) {
   state.presetOrderNo = presetOrderNo;
   const input = kind === 'camera' ? $('#camInput') : $('#galInput');
@@ -262,9 +270,10 @@ function viewOrders() {
     ${M.isMoneyTheme() ? '<div id="dash"></div>' : ''}
     <div class="actions">
       <button class="btn primary huge" id="btnCam">📷 Сфотографировать макет</button>
-      <div class="act-row">
-        <button class="btn huge2" id="btnGal">🖼 Из галереи</button>
-        <button class="btn huge2" id="btnSheet">🖨 Скрин печати</button>
+      <div class="act-row three">
+        <button class="btn huge2" id="btnGal"><i>🖼</i>Галерея</button>
+        <button class="btn huge2" id="btnManual"><i>✍️</i>Вручную</button>
+        <button class="btn huge2" id="btnSheet"><i>🖨</i>Печать</button>
       </div>
     </div>
     ${M.isMoneyTheme() ? '<div id="dashTiles"></div>' : ''}
@@ -275,9 +284,10 @@ function viewOrders() {
       <input class="search" id="search" type="search" inputmode="numeric" placeholder="№ заказа" value="${esc(state.ordersSearch)}">
     </div>
     <div id="list"><div class="empty">Загрузка…</div></div>`;
-  $('#btnCam').onclick = () => pickPhotos('camera');
-  $('#btnGal').onclick = () => pickPhotos('gallery');
+  $('#btnCam').onclick = () => { state.presetOrderId = null; pickPhotos('camera'); };
+  $('#btnGal').onclick = () => { state.presetOrderId = null; pickPhotos('gallery'); };
   $('#btnSheet').onclick = () => pickSheet();
+  $('#btnManual').onclick = () => { state.presetOrderId = null; startManual(); };
   $('#btnPrints').onclick = () => { location.hash = '#/prints'; };
   $$('#filters .chip[data-f]').forEach((b) => b.onclick = () => {
     state.ordersFilter = b.dataset.f;
@@ -395,27 +405,27 @@ function orderCard(o) {
 function plural(n, a, b, c) { const m10 = n % 10, m100 = n % 100; return m10 === 1 && m100 !== 11 ? a : m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20) ? b : c; }
 
 // ============================================================ форма макета (общая для проверки и правки)
-function layoutFormHTML(v, { showOrder = false, sharedValue = false, orderHint = '' } = {}) {
-  const miss = (cond) => (cond ? 'missing' : '');
+function layoutFormHTML(v, { showOrder = false, sharedValue = false, orderHint = '', manual = false } = {}) {
+  const miss = (cond) => (cond && !manual ? 'missing' : '');
   const widths = v.widths?.length ? v.widths : [''];
   return `
     ${showOrder ? `
     <label class="${miss(!v.orderNo)}">№ заказа
       <input name="orderNo" inputmode="numeric" value="${esc(v.orderNo || '')}" placeholder="например 2557">
-      ${!v.orderNo ? '<span class="hint">Не распознано — введите вручную</span>' : ''}
+      ${!v.orderNo && !manual ? '<span class="hint">Не распознано — введите вручную</span>' : ''}
       <span class="hint ok" id="orderHint">${orderHint}</span>
     </label>` : ''}
     <label class="${miss(!v.texture)}">Фактура<input name="texture" value="${esc(v.texture || '')}" placeholder="Жаккард, Лофт…"></label>
     <div class="panels">
       <div class="panels-title">Полотна — ширина, мм</div>
       <div id="widths">
-        ${widths.map((w, i) => widthRow(w, i)).join('')}
+        ${widths.map((w, i) => widthRow(w, i, manual)).join('')}
       </div>
       <button type="button" class="btn small" id="addPanel">＋ Добавить полотно</button>
     </div>
     <label class="${miss(!v.height)}">Высота, мм (общая для всех полотен)
       <input name="height" inputmode="numeric" value="${esc(v.height || '')}" placeholder="например 2040">
-      ${!v.height ? '<span class="hint">Не распознано — введите вручную</span>' : ''}
+      ${!v.height && !manual ? '<span class="hint">Не распознано — введите вручную</span>' : ''}
     </label>
     <div class="area-box"><span id="formula"></span><b id="areaOut">0,00 м²</b></div>
     <div class="earn-live" id="earnOut" hidden></div>
@@ -429,8 +439,8 @@ function layoutFormHTML(v, { showOrder = false, sharedValue = false, orderHint =
       <span class="slider"></span><span>🤝 Общий заказ</span>
     </label>` : ''}`;
 }
-function widthRow(w, i) {
-  return `<div class="wrow ${w ? '' : 'missing'}"><span class="wnum">${i + 1}</span>
+function widthRow(w, i, manual = false) {
+  return `<div class="wrow ${w || manual ? '' : 'missing'}"><span class="wnum">${i + 1}</span>
     <input name="w" inputmode="numeric" value="${esc(w || '')}" placeholder="ширина, мм">
     <button type="button" class="btn icon del-w" title="Удалить полотно">✕</button></div>`;
 }
@@ -454,10 +464,10 @@ function bindLayoutForm(form, money = null) {
     const allSame = ws.length > 1 && ws.every((x) => x === ws[0]);
     const wTxt = ws.length === 1 ? ws[0] : allSame ? `${ws.length} × ${ws[0]}` : '(' + ws.join(' + ') + ')';
     $('#formula', form).textContent = ws.length && h ? `${wTxt} × ${h} мм =` : 'Площадь:';
-    $$('.wrow', form).forEach((r) => r.classList.toggle('missing', !num($('input', r).value)));
-    form.height.closest('label').classList.toggle('missing', !h);
-    if (form.orderNo) form.orderNo.closest('label').classList.toggle('missing', !form.orderNo.value.trim());
-    form.texture.closest('label').classList.toggle('missing', !form.texture.value.trim());
+    $$('.wrow', form).forEach((r) => r.classList.toggle('missing', form.dataset.manual !== '1' && !num($('input', r).value)));
+    form.height.closest('label').classList.toggle('missing', form.dataset.manual !== '1' && !h);
+    if (form.orderNo) form.orderNo.closest('label').classList.toggle('missing', form.dataset.manual !== '1' && !form.orderNo.value.trim());
+    form.texture.closest('label').classList.toggle('missing', form.dataset.manual !== '1' && !form.texture.value.trim());
     $$('.wnum', form).forEach((s, i) => { s.textContent = i + 1; });
   };
   let handTouched = false;
@@ -507,8 +517,8 @@ function readLayoutForm(form) {
 
 // ============================================================ экран: проверка распознанного
 async function viewReview() {
-  $('#title').textContent = 'Проверка макета';
   const item = state.queue[state.queueIndex];
+  $('#title').textContent = item?.manual ? 'Новый макет' : 'Проверка макета';
   if (!item) { goTo(state.presetOrderId ? '#/order/' + state.presetOrderId : '#/'); return; }
   const token = renderToken;
   const counter = state.queue.length > 1 ? `<div class="counter">Фото ${state.queueIndex + 1} из ${state.queue.length}</div>` : '';
@@ -532,11 +542,15 @@ async function viewReview() {
   };
   const existing = findExistingOrder(v.orderNo);
   view.innerHTML = `${counter}
-    <form class="card" id="lf">
-      <img class="preview tap" src="${item.thumb || item.url}" alt="" id="prevImg">
+    <form class="card" id="lf" ${item.manual ? 'data-manual="1"' : ''}>
+      ${item.manual ? '' : `<img class="preview tap" src="${item.thumb || item.url}" alt="" id="prevImg">`}
       ${item.error ? `<p class="note warn">Не удалось распознать: ${esc(item.error)}. Введите данные вручную.</p>` : ''}
       ${r.clientName || r.city ? `<p class="muted small">Клиент: ${esc(r.clientName || '—')} · ${esc(r.city || '')}</p>` : ''}
-      ${layoutFormHTML(v, { showOrder: true, sharedValue: existing ? existing.is_shared : false, orderHint: orderHintText(existing) })}
+      ${layoutFormHTML(v, { showOrder: true, sharedValue: existing ? existing.is_shared : false, orderHint: orderHintText(existing), manual: item.manual })}
+      ${item.manual ? `<div class="grid2 manual-extra" id="manualExtra" ${existing ? 'hidden' : ''}>
+        <label>Клиент<input name="mClient" autocomplete="off" placeholder="Имя"></label>
+        <label>Город<input name="mCity" autocomplete="off" placeholder="Город"></label>
+      </div>` : ''}
       <div class="btns">
         <button type="submit" class="btn primary big">💾 Сохранить</button>
         ${state.queue.length > 1 ? '<button type="button" class="btn" id="skip">Пропустить это фото</button>' : ''}
@@ -549,10 +563,12 @@ async function viewReview() {
     price: (hand) => { const s = priceSrc(); const p = hand ? s.price_handmade : s.price_fresco; return p != null ? Number(p) : null; },
     factor: () => (form.shared.checked ? M.getShare() : 1),
   });
-  $('#prevImg').onclick = () => showImage(item.url);
+  if ($('#prevImg')) $('#prevImg').onclick = () => showImage(item.url);
+  if (item.manual && !v.orderNo) setTimeout(() => form.orderNo.focus(), 350);
   form.orderNo.addEventListener('input', () => {
     const ex = findExistingOrder(form.orderNo.value.trim());
     $('#orderHint').textContent = orderHintText(ex);
+    if ($('#manualExtra')) $('#manualExtra').hidden = !!ex;
     form.shared.checked = ex ? ex.is_shared : false;
     $('#sharedSw').classList.toggle('on-shared', form.shared.checked);
     form.dispatchEvent(new Event('input'));
@@ -567,7 +583,7 @@ async function viewReview() {
     try {
       const before = M.isMoneyTheme() && state.orders ? M.computeDashboard(state.orders, myId(), state.prints || []) : null;
       const ordersBefore = state.orders;
-      const order = await saveLayout(d, item, r);
+      const order = await saveLayout(d, item, item.manual ? { ...r, clientName: form.mClient.value.trim() || null, city: form.mCity.value.trim() || null } : r);
       state.lastOrderId = order.id;
       if (before) celebrate(before, ordersBefore, order, d);
       else toast(`Сохранено в заказ № ${order.order_no}: ${fmtM2(calcArea(d.widths, d.height))} м²`, 'ok');
@@ -698,7 +714,10 @@ function drawOrder(o) {
 
     <div class="actions">
       <button class="btn primary big" id="addCam">📷 Добавить макет</button>
-      <button class="btn" id="addGal">🖼 Из галереи</button>
+      <div class="act-row">
+        <button class="btn" id="addGal">🖼 Из галереи</button>
+        <button class="btn" id="addManual">✍️ Вручную</button>
+      </div>
       <button class="btn danger" id="delOrder">🗑 Удалить заказ</button>
     </div>`;
 
@@ -723,6 +742,7 @@ function drawOrder(o) {
   };
   $('#addCam').onclick = () => { state.presetOrderId = o.id; pickPhotos('camera', o.order_no); };
   $('#addGal').onclick = () => { state.presetOrderId = o.id; pickPhotos('gallery', o.order_no); };
+  $('#addManual').onclick = () => { state.presetOrderId = o.id; startManual(o.order_no); };
   $('#delOrder').onclick = async () => {
     if (!confirm(`Удалить заказ № ${o.order_no} и все его макеты (${o.layouts.length})? Это нельзя отменить.`)) return;
     try { await withTimeout(db.deleteOrder(o.id)); localStorage.removeItem('fm2_c_order_' + o.id); toast('Заказ удалён', 'ok'); goTo('#/'); }
@@ -1208,10 +1228,15 @@ function viewSettings() {
   view.innerHTML = `
     <form class="card" id="prices">
       <h3>Цены за 1 м² (тенге)</h3>
-      <p class="muted small">Общие для обоих. Можно оставить пустыми — тогда считаются только м². Новая цена применяется к новым заказам.</p>
+      <p class="muted small">Общие для обоих. Можно оставить пустыми — тогда считаются только м².</p>
       <label>🎨 Фреска<input name="pf" inputmode="decimal" value="${s.price_fresco ?? ''}" placeholder="не задана"></label>
       <label>✋ Ручная работа<input name="ph" inputmode="decimal" value="${s.price_handmade ?? ''}" placeholder="не задана"></label>
       <label>🖨 Печать<input name="pp" inputmode="decimal" value="${s.price_print ?? ''}" placeholder="не задана"></label>
+      <label class="switch on" id="repriceSw">
+        <input type="checkbox" name="reprice" checked>
+        <span class="slider"></span><span>Пересчитать и все прошлые заказы и печать</span>
+      </label>
+      <p class="muted small" id="repriceHint">Изменённая цена встанет во все ваши и общие заказы (и в вашу печать) — суммы и статистика пересчитаются. Если выключить — новая цена только для новых заказов.</p>
       <button class="btn primary big" type="submit">Сохранить цены</button>
     </form>
     <form class="card" id="nameForm">
@@ -1283,11 +1308,31 @@ function viewSettings() {
     e.preventDefault();
     const pf = priceNum(e.target.pf.value), ph = priceNum(e.target.ph.value), pp = priceNum(e.target.pp.value);
     if ((e.target.pf.value.trim() && pf == null) || (e.target.ph.value.trim() && ph == null) || (e.target.pp.value.trim() && pp == null)) { toast('Цена должна быть числом', 'error'); return; }
+    const old = state.settings || {};
+    const same = (a, b) => (a == null ? null : Number(a)) === (b == null ? null : Number(b));
+    const btn = e.target.querySelector('[type=submit]'); btn.disabled = true; btn.textContent = 'Сохраняю…';
     try {
       await withTimeout(db.saveSettings({ price_fresco: pf, price_handmade: ph, price_print: pp }));
       state.settings = { ...state.settings, price_fresco: pf, price_handmade: ph, price_print: pp }; cacheSet('settings', state.settings);
-      toast('Цены сохранены', 'ok');
+      let msg = 'Цены сохранены';
+      if (e.target.reprice.checked) {
+        // новая цена — во все прошлые заказы (только изменённые цены, чтобы не трогать остальное)
+        const patch = {};
+        if (!same(pf, old.price_fresco)) patch.price_fresco = pf;
+        if (!same(ph, old.price_handmade)) patch.price_handmade = ph;
+        if (Object.keys(patch).length) await withTimeout(db.repriceOrders(patch), 30000);
+        if (!same(pp, old.price_print)) await withTimeout(db.repricePrints(pp), 30000);
+        if (Object.keys(patch).length || !same(pp, old.price_print)) {
+          // старые суммы в кэше больше не верны
+          Object.keys(localStorage).filter((k) => /^fm2_c_(order_|stats_)/.test(k)).forEach((k) => localStorage.removeItem(k));
+          try { const list = await withTimeout(db.listOrders()); state.orders = list; cacheSet('orders', list); } catch { /* обновится при открытии */ }
+          state.prints = null; await loadPrints();
+          msg = 'Цены сохранены и пересчитаны во всех заказах';
+        }
+      }
+      toast(msg, 'ok');
     } catch (err) { toast('Не сохранилось: ' + err.message, 'error'); }
+    btn.disabled = false; btn.textContent = 'Сохранить цены';
   };
   $('#nameForm').onsubmit = async (e) => {
     e.preventDefault();

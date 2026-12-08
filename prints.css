@@ -59,3 +59,9 @@
 .ws-meta { font-size: 14px; color: var(--muted); margin-top: 2px; }
 .week-sum .btn.small { margin-top: 12px; }
 @media (prefers-reduced-motion: reduce) { .week-sum, .ws-day i { animation: none; } }
+
+/* три кнопки в ряд: значок сверху, подпись снизу */
+.act-row.three { grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.act-row.three .btn { flex-direction: column; gap: 2px; min-height: 64px; font-size: 15px; padding: 8px 4px; line-height: 1.1; }
+.act-row.three .btn i { font-style: normal; font-size: 22px; line-height: 1; }
+.manual-extra { margin-top: 10px; }
